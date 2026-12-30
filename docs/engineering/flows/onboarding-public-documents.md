@@ -8,12 +8,38 @@
 
 O link enviado na [criação da integração](onboarding-non-pj-creation.md) abre o formulário público servido por [`/api/hr/onboarding/public/[token]`](../../../src/app/api/hr/onboarding/public/%5Btoken%5D/route.ts). `GET` localiza `onboardingProcesses` pelo token, confere fechamento/expiração e devolve dados apropriados ao formulário. `POST` aplica limite de tentativas em memória, campo isca, tamanho de payload e sanitização; confere novamente link e estado.
 
-1. Para vínculo não PJ, o `POST` valida identidade, contato, respostas, aviso de privacidade, ciência de alergias e decisão opcional de imagem/voz. Nome e CPF ficam bloqueados após o primeiro envio salvo liberação explícita do RH. Documentos só podem ser reenviados quando pendentes ou reprovados; o servidor aceita URLs do domínio Firebase Storage e associa hash/extração disponível. Grava respostas, documentos, snapshots/aceites, histórico de consentimento e auditoria; move `documents` para `document_review` e status `reviewing_documents` quando aplicável. [Fonte](../../../src/app/api/hr/onboarding/public/%5Btoken%5D/route.ts).
+1. Para vínculo não PJ, o `POST` valida identidade, contato, respostas, aviso de privacidade, ciência de alergias e decisão opcional de imagem/voz. Nome e CPF ficam bloqueados após o primeiro envio salvo liberação explícita do RH. Documentos só podem ser reenviados quando pendentes ou reprovados e os obrigatórios precisam estar anexados; o servidor aceita URLs do domínio Firebase Storage e associa hash/extração disponível. Grava respostas, documentos, snapshots/aceites, histórico de consentimento e auditoria; move `documents` para `document_review` e status `reviewing_documents` quando aplicável. [Fonte](../../../src/app/api/hr/onboarding/public/%5Btoken%5D/route.ts).
 2. Para PJ, o mesmo `POST` usa validação própria de representante, poderes, banco e nota fiscal, exige aviso de privacidade e documentos obrigatórios. Atualiza a trilha PJ, fecha o link e move para conferência. [Fonte](../../../src/app/api/hr/onboarding/public/%5Btoken%5D/route.ts).
 
 Aviso de Privacidade da Formalização: versão 1.1 desde 24/11/2026 ([texto](../../../src/lib/hr/onboarding-privacy.ts)), que acrescenta a leitura dos documentos por serviços de inteligência artificial ao compartilhamento (item 10). Cada versão tem cópia própria em `privacy_notice_versions` (`formalization_1_1`; a 1.0 continua em `formalization_1_0`), e a gravação recusa alterar o texto de uma versão já preservada. Ciência registrada na 1.0 em formalização ainda aberta deixa de coincidir com versão/hash vigentes: o formulário volta a pedir a confirmação do aviso e a ciência de alergias, sem apagar o registro anterior.
 3. O RH revisa por [`PATCH /api/hr/onboarding/[id]`](../../../src/app/api/hr/onboarding/%5Bid%5D/route.ts), que exige `documents.review` para `document_status`, revisão em lote e confirmação/correção de campos extraídos. Aprovar, reprovar ou pedir revisão exige `currentStage: document_review` e arquivo auditável; reprovação em lote exige motivo. Outras ações da rota exigem `onboarding.manage`. A [interface de recrutamento](../../../src/components/hr/recruitment/recruitment-onboarding-view.tsx) envia essas ações.
 4. A rota de revisão grava `documents` no processo e auditoria da ação. A transição `advance_stage` só permite sair da conferência para contador; etapas posteriores verificam ficha do contador, assinatura, validação final e integrações antes de avançar. [Fonte](../../../src/app/api/hr/onboarding/%5Bid%5D/route.ts).
+
+### Salvar enquanto anexa e enviar depois
+
+No vínculo não PJ, cada arquivo anexado é salvo na hora, e a pessoa pode sair e voltar pelo mesmo link. O registro fica em `onboardingProcesses/{id}/publicDrafts/current`, com as referências dos arquivos e as respostas preenchidas. O RH consulta o preenchimento em **Ver formulário**, somente leitura e com a mesma ocultação de dados sensíveis, sem abrir os arquivos ainda não enviados.
+
+- O Aviso de Privacidade é confirmado antes do primeiro anexo. A rota de upload recusa o arquivo sem a ciência da versão vigente, também na devolução. Respostas sobre alergia só entram no rascunho depois da ciência específica.
+- O envio final junta os arquivos salvos, mesmo que tenham sido anexados por um link anterior do processo. Essas referências vêm do registro do servidor. Referências enviadas pelo navegador continuam precisando ser do link atual.
+- O envio é recusado enquanto faltar documento obrigatório aplicável.
+- O rascunho é esvaziado na mesma transação do envio e apagado no encerramento sem conclusão. Arquivos removidos ou trocados antes do envio continuam no Storage até o descarte do processo.
+
+### Devolução pelo RH
+
+Na conferência de uma admissão de pessoa física com formulário já enviado, quem tem permissão de gestão da integração devolve os documentos reprovados e os obrigatórios que faltam. O RH pode devolver quantas vezes precisar.
+
+- A pessoa recebe e-mail com os itens, o prazo de 72 horas e o link. A página mostra o motivo padronizado de cada item; outras anotações são internas.
+- Com o link de devolução ainda aberto, uma nova devolução mantém o endereço e renova o prazo. Encerrado ou vencido, gera outro.
+- A falha ou a recusa do e-mail aparece no painel, que permite reenviar.
+- O envio exige todos os itens pedidos, fecha o link e devolve os arquivos à conferência. Se a análise automática falhar, o painel orienta a conferência manual.
+
+### Link da pessoa física
+
+O link não é entregue ao RH, porque quem o tem age como a pessoa. Ele segue só por e-mail: no convite, na devolução, na liberação de correção de nome/CPF, em **Reenviar convite** e em **Enviar novo link**. Este último aparece quando o convite venceu sem envio: gera um link de 72 horas, invalida o anterior e mantém o que estava salvo. Um e-mail cadastrado errado não tem correção pela tela: é preciso cancelar a integração e abrir uma admissão manual, porque reaplicar a contratação na candidatura reaproveita a integração cancelada. O fluxo PJ não mudou.
+
+### Carteira de Trabalho
+
+O anexo da CTPS deixou de ser pedido. O formulário pede número e série em campo livre, para acompanhar mudanças no padrão de emissão; são obrigatórios, exceto no estágio, também na devolução quando faltarem. Arquivos de CTPS em análise ou aprovados continuam visíveis; os pendentes ou reprovados deixam de aparecer. A devolução pode pedir só o número e a série, e o processo não avança para o contador sem eles. Quando a leitura automática do anexo antigo achou os valores, o formulário já vem preenchido para a pessoa conferir. PIS continua sendo pedido.
 
 ## Dados, acesso e dependências
 

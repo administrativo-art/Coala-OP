@@ -4,6 +4,10 @@ import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { stripUndefined } from "@/features/hr/lib/schemas";
 import { z } from "zod";
 import { submitOpenOnboardingProcess } from "@/lib/hr/onboarding-process-write.server";
+import { submitOnboardingDocumentReplacements } from "@/lib/hr/onboarding-document-resubmission.server";
+import { onboardingDraftFileIds, onboardingDraftOwner, onboardingDraftRef, onboardingNoticeAccepted, readOnboardingDraft, resolveOnboardingDraftFiles, saveOnboardingDraft } from "@/lib/hr/onboarding-public-draft.server";
+import { onboardingReturnReason } from "@/lib/hr/employee-document-options";
+import { CTPS_MAX_LENGTH, onboardingCtpsMissing, onboardingCtpsSuggestion, onboardingCtpsRequired, sanitizeCtpsNumber, sanitizeCtpsSeries } from "@/lib/hr/onboarding-ctps";
 import { secureRoute } from "@/lib/security/secure-route.server";
 import { defineSecurityContract } from "@/lib/security/route-contract";
 import { defineSecurityEnforcer } from "@/lib/security/enforcer";
@@ -14,13 +18,18 @@ import { createHash, randomBytes } from 'crypto';
 import { serializeHrValue } from '@/features/hr/lib/server-access';
 import {
   applicableOnboardingDocuments,
+  isOnboardingDocumentRequired,
+  isRetiredOnboardingDocument,
   presentOnboardingDocumentForAnswers,
   requiredFamilyDocumentKinds,
 } from '@/features/hr/onboarding/document-applicability';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { DEFAULT_ONBOARDING_DOCUMENTS, instantiateOnboardingDocuments } from '@/lib/recruitment-onboarding';
 import {
+  allowedOnboardingResubmissionDocuments,
   closeOnboardingPublicLink,
+  isOnboardingDocumentResubmission,
+  onboardingResubmissionOpen,
   onboardingPublicLinkClosedMessage,
   onboardingPublicLinkExpired,
   onboardingPublicLinkExpiresAt,
@@ -146,6 +155,8 @@ function sanitizePublicAnswers(rawAnswers: Record<string, unknown>) {
     bankAgency: trimText(rawAnswers.bankAgency, 40),
     bankAccount: trimText(rawAnswers.bankAccount, 60),
     pixKey: trimText(rawAnswers.pixKey, 120),
+    ctpsNumber: sanitizeCtpsNumber(rawAnswers.ctpsNumber),
+    ctpsSeries: sanitizeCtpsSeries(rawAnswers.ctpsSeries),
     uniformShirtSize: trimText(rawAnswers.uniformShirtSize, 20),
     uniformPantsSize: trimText(rawAnswers.uniformPantsSize, 20),
     uniformShoeSize: trimText(rawAnswers.uniformShoeSize, 20),
@@ -252,7 +263,7 @@ function canCandidateUploadDocument(document: OnboardingDocument) {
 
 function requiredDocumentsSubmitted(documents: OnboardingDocument[]) {
   return documents.every((document) => {
-    if (document.required === false) return true;
+    if (!isOnboardingDocumentRequired(document)) return true;
     return !canCandidateUploadDocument(document);
   });
 }
@@ -472,7 +483,9 @@ function hasAllergenInformation(answers: ReturnType<typeof sanitizePublicAnswers
   );
 }
 
-function isRateLimited(key: string) {
+const DRAFT_LIMIT_MAX = 120;
+
+function isRateLimited(key: string, max = SUBMIT_LIMIT_MAX) {
   const now = Date.now();
   for (const [bucketKey, bucket] of rateBuckets.entries()) {
     if (now > bucket.resetAt) rateBuckets.delete(bucketKey);
@@ -484,7 +497,7 @@ function isRateLimited(key: string) {
     return false;
   }
   current.count += 1;
-  return current.count > SUBMIT_LIMIT_MAX;
+  return current.count > max;
 }
 
 
@@ -541,6 +554,7 @@ function publicPayload(id: string, data: FirebaseFirestore.DocumentData) {
     currentStage: data.currentStage ?? null,
     documents: documents
       .filter(document => document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION')
+      .filter(document => !isRetiredOnboardingDocument(document))
       .map(document => presentOnboardingDocumentForAnswers(document, data.publicFormAnswers))
       .map(document => ({
         id: document.id,
@@ -580,6 +594,19 @@ const readEnforcer = defineSecurityEnforcer<NextRequest, { params: Promise<{ tok
 });
 export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer }, async ({ request, security }) => {
   const { cleanToken } = security.input, doc = security.resource, data = doc.data();
+  const resubmission = isOnboardingDocumentResubmission(data);
+  const resubmissionDocuments = resubmission ? allowedOnboardingResubmissionDocuments(data) : [];
+  const draft = data.employmentRelationshipType === 'pj' ? {} : await readOnboardingDraft(doc.ref);
+  const notice = publicPrivacyNotice();
+  const savedDraft = {
+    documentIds: onboardingDraftFileIds(draft),
+    answers: draft.answers ?? null,
+    privacyAcknowledged: onboardingNoticeAccepted(data, draft),
+    allergyAcknowledged: draft.noticeVersion === notice.version && draft.allergyAcknowledged === true,
+  };
+  if (resubmission && !onboardingResubmissionOpen(data)) {
+    throw new AppError({ code: 'ONBOARDING_RESUBMISSION_CLOSED', kind: 'NOT_FOUND', safeMessage: 'Este link não possui documentos disponíveis para reenvio.' });
+  }
   const accessedAt = new Date().toISOString();
   await doc.ref.collection('audit').add({
     action: 'PUBLIC_LINK_ACCESSED',
@@ -588,22 +615,37 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
     ...clientEvidence(request),
     at: accessedAt,
   }).catch(cause => { throw new AppError({ code: 'ONBOARDING_PUBLIC_ACCESS_AUDIT_FAILED', kind: 'UNEXPECTED_APPLICATION', cause }); });
-  return jsonSuccess(publicPayload(doc.id, serializeHrValue(data) as FirebaseFirestore.DocumentData));
+  if (resubmission) {
+    return jsonSuccess({
+      id: doc.id,
+      documentResubmission: true,
+      publicTokenExpiresAt: onboardingPublicLinkExpiresAt(data)?.toISOString() ?? null,
+      documents: resubmissionDocuments.map(document => ({ id: document.id, label: presentOnboardingDocumentForAnswers(document, data.publicFormAnswers).label, reason: onboardingReturnReason(document) })),
+      askCtps: onboardingCtpsMissing(data),
+      ...(onboardingCtpsMissing(data) ? { ctpsSuggestion: onboardingCtpsSuggestion(data) } : {}),
+      draft: { documentIds: savedDraft.documentIds, privacyAcknowledged: savedDraft.privacyAcknowledged },
+      privacyNotice: notice,
+    });
+  }
+  return jsonSuccess({ ...publicPayload(doc.id, serializeHrValue(data) as FirebaseFirestore.DocumentData), draft: savedDraft });
 });
 
-const submissionSchema = z.object({ website: z.string().max(200).optional(), answers: z.record(z.string(), z.unknown()).optional(), documents: z.record(z.string(), z.unknown()).optional(), imageVoiceConsent: z.unknown().optional(), privacyAcceptance: z.unknown().optional(), sessionId: z.unknown().optional() }).strip();
+const submissionSchema = z.object({ website: z.string().max(200).optional(), answers: z.record(z.string(), z.unknown()).optional(), documents: z.record(z.string(), z.unknown()).optional(), ctps: z.object({ number: z.string().max(CTPS_MAX_LENGTH), series: z.string().max(CTPS_MAX_LENGTH) }).optional(), imageVoiceConsent: z.unknown().optional(), privacyAcceptance: z.unknown().optional(), sessionId: z.unknown().optional(), draft: z.object({ answers: z.record(z.string(), z.unknown()).optional(), privacyAcceptance: z.object({ noticeVersion: z.string().max(80), noticeHash: z.string().max(128), acknowledged: z.boolean(), allergyAcknowledged: z.boolean().optional(), allergyNoticeVersion: z.string().max(80).optional(), allergyNoticeHash: z.string().max(128).optional() }).strict().optional(), removeDocumentId: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/).optional() }).strict().optional() }).strip();
 const submissionContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.public.submit", version: 1, surface: { method: "POST", path: "/api/hr/onboarding/public/[token]" }, exposure: "public", identity: { kind: "public-token", purpose: "onboarding-form-submission" }, authorization: { kind: "custom", strategy: "open-onboarding-public-token" }, resourceScope: { kind: "custom", strategy: "onboarding-token-process" }, input: { kind: "schema", schema: "onboarding-public-submission", unknownFields: "strip" }, effects: { mode: "write", audit: "server-authoritative" }, errorExposure: "sanitized" });
 const submissionEnforcer = defineSecurityEnforcer<NextRequest, { params: Promise<{ token: string }> }, unknown, { tokenHash: string }, { token: string; body: z.infer<typeof submissionSchema> }, NonNullable<Awaited<ReturnType<typeof getOnboardingByToken>>>>({
   id: "onboarding-public-submission-v1", guarantees: ["purpose-bound-token", "authorization:open-onboarding-public-token", "scope:onboarding-token-process", "input-validated", "fields-allowlisted", "server-authoritative-audit"],
   async enforce({ request, routeContext }) {
     const cleanToken = trimText((await routeContext.params).token, 120);
     if (!/^[A-Za-z0-9_-]{1,120}$/.test(cleanToken) || request.nextUrl.searchParams.size) throw new AppError({ code: "ONBOARDING_PUBLIC_TOKEN_INVALID", kind: "VALIDATION" });
-    if (isRateLimited(getClientKey(request, cleanToken))) throw new AppError({ code: "ONBOARDING_PUBLIC_RATE_LIMIT", kind: "AUTHORIZATION", httpStatus: 429, safeMessage: "Muitas tentativas. Tente novamente em alguns minutos." });
+    if (isRateLimited(`all:${getClientKey(request, cleanToken)}`, DRAFT_LIMIT_MAX + SUBMIT_LIMIT_MAX)) throw new AppError({ code: "ONBOARDING_PUBLIC_RATE_LIMIT", kind: "AUTHORIZATION", httpStatus: 429, safeMessage: "Muitas tentativas. Tente novamente em alguns minutos." });
     const raw = await request.json().catch(() => null);
+    const isDraft = Boolean(raw && typeof raw === "object" && "draft" in raw);
+    const limitKey = getClientKey(request, cleanToken);
+    if (isDraft ? isRateLimited(`draft:${limitKey}`, DRAFT_LIMIT_MAX) : isRateLimited(limitKey)) throw new AppError({ code: "ONBOARDING_PUBLIC_RATE_LIMIT", kind: "AUTHORIZATION", httpStatus: 429, safeMessage: "Muitas tentativas. Tente novamente em alguns minutos." });
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) jsonError("Payload inválido.");
     if (trimText(raw.website, 200)) jsonError("Envio não aceito.");
     const parsed = submissionSchema.safeParse(raw);
-    if (!parsed.success || JSON.stringify(parsed.data.answers ?? {}).length > 12_000 || JSON.stringify(parsed.data.documents ?? {}).length > 20_000) throw new AppError({ code: "ONBOARDING_PUBLIC_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Informações do formulário inválidas." });
+    if (!parsed.success || JSON.stringify(parsed.data.answers ?? {}).length > 12_000 || JSON.stringify(parsed.data.documents ?? {}).length > 20_000 || JSON.stringify(parsed.data.draft?.answers ?? {}).length > 12_000) throw new AppError({ code: "ONBOARDING_PUBLIC_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Informações do formulário inválidas." });
     const doc = await getOnboardingByToken(cleanToken);
     if (!doc) throw new AppError({ code: "ONBOARDING_PUBLIC_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Onboarding não encontrado." });
     const data = doc.data();
@@ -626,6 +668,47 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
 
   if (JSON.stringify(rawAnswers).length > 12_000 || JSON.stringify(rawDocuments).length > 20_000) {
     return jsonError('Informações acima do limite permitido.');
+  }
+
+  if (body.draft !== undefined) {
+    if (data.employmentRelationshipType === 'pj') return jsonError('Este formulário não guarda rascunho.', 409);
+    const draftInput = body.draft;
+    if (isOnboardingDocumentResubmission(data) && draftInput.answers !== undefined) {
+      return jsonError('Este link permite somente o envio dos documentos solicitados.', 403);
+    }
+    let notice: { version: string; hash: string; allergyAcknowledged: boolean } | undefined;
+    if (draftInput.privacyAcceptance) {
+      const current = publicPrivacyNotice(), accepted = draftInput.privacyAcceptance;
+      if (accepted.noticeVersion !== current.version || accepted.noticeHash !== current.hash || accepted.acknowledged !== true) {
+        return jsonError('Confirme o Aviso de Privacidade antes de anexar.');
+      }
+      notice = {
+        version: current.version,
+        hash: current.hash,
+        allergyAcknowledged: accepted.allergyAcknowledged === true
+          && accepted.allergyNoticeVersion === current.allergyNoticeVersion && accepted.allergyNoticeHash === current.allergyNoticeHash,
+      };
+    }
+    await saveOnboardingDraft(doc.ref, cleanToken, {
+      notice,
+      answers: draftInput.answers ? sanitizePublicAnswers(draftInput.answers) : undefined,
+      removeDocumentId: draftInput.removeDocumentId,
+      tokenHash: sha256(cleanToken),
+    });
+    return jsonSuccess({ saved: true });
+  }
+
+  if (isOnboardingDocumentResubmission(data)) {
+    if (body.answers !== undefined || body.privacyAcceptance !== undefined || body.imageVoiceConsent !== undefined) {
+      return jsonError('Este link permite somente o envio dos documentos solicitados.', 403);
+    }
+    if (Object.keys(rawDocuments).length > 30) return jsonError('Quantidade de documentos acima do limite permitido.');
+    const savedFiles = await resolveOnboardingDraftFiles(doc.ref, firebaseClientConfig.storageBucket, await readOnboardingDraft(doc.ref));
+    const extractions = await loadSubmittedDocumentExtractions(doc.ref, { ...savedFiles, ...rawDocuments });
+    await submitOnboardingDocumentReplacements({
+      ref: doc.ref, token: cleanToken, bucket: firebaseClientConfig.storageBucket, files: rawDocuments, extractions, ctps: body.ctps,
+    });
+    return jsonSuccess({ id: doc.id, documentResubmission: true });
   }
 
   if (data.employmentRelationshipType === 'pj') {
@@ -768,6 +851,9 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
   if (!publicFormAnswers.fullName) return jsonError('Informe o nome completo.');
   if (publicFormAnswers.cpf.length !== 11) return jsonError('Informe um CPF com 11 dígitos.');
   if (!publicFormAnswers.maritalStatus) return jsonError('Informe o estado civil.');
+  if (onboardingCtpsRequired(data.employmentRelationshipType) && (!publicFormAnswers.ctpsNumber || !publicFormAnswers.ctpsSeries)) {
+    return jsonError('Informe o número e a série da Carteira de Trabalho.');
+  }
   if (!publicFormAnswers.hasChildren) return jsonError('Informe se possui filhos.');
   if (publicFormAnswers.hasChildren === 'yes' && publicFormAnswers.childrenCount < 1) {
     return jsonError('Informe a quantidade de filhos.');
@@ -825,18 +911,22 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
     return jsonError('Documento já enviado. Ele só pode ser substituído se o RH reprovar.', 403);
   }
 
+  const savedFiles = await resolveOnboardingDraftFiles(doc.ref, firebaseClientConfig.storageBucket, await readOnboardingDraft(doc.ref));
   let submittedExtractions: Map<string, OnboardingDocumentExtractionRecord>;
   try {
-    submittedExtractions = await loadSubmittedDocumentExtractions(doc.ref, rawDocuments);
+    submittedExtractions = await loadSubmittedDocumentExtractions(doc.ref, { ...savedFiles, ...rawDocuments });
   } catch (error) {
     throw new AppError({ code: 'ONBOARDING_DOCUMENT_EXTRACTION_LOAD_FAILED', kind: 'UNEXPECTED_APPLICATION', safeMessage: 'Não foi possível validar a análise dos documentos enviados.', cause: error });
   }
 
   const nextDocuments = expectedDocuments.map((document) => {
-    const submitted = rawDocuments[document.id];
+    const fromBrowser = rawDocuments[document.id];
+    const fromDraft = !fromBrowser && canCandidateUploadDocument(document) ? savedFiles[document.id] : undefined;
+    const submitted = fromBrowser ?? fromDraft;
     if (!submitted || typeof submitted !== 'object' || Array.isArray(submitted)) return document;
     const submittedData = submitted as Record<string, unknown>;
-    const { fileUrl, filePath } = validateOnboardingUploadReference({ token: security.input.token, bucket: firebaseClientConfig.storageBucket, fileUrl: submittedData.fileUrl, filePath: submittedData.filePath, existingPath: document.filePath });
+    // O rascunho já é uma referência do servidor, possivelmente salva por um link anterior.
+    const { fileUrl, filePath } = fromDraft ?? validateOnboardingUploadReference({ token: security.input.token, bucket: firebaseClientConfig.storageBucket, fileUrl: submittedData.fileUrl, filePath: submittedData.filePath, existingPath: document.filePath });
     const sourceFileHashSha256 = /^[a-f0-9]{64}$/i.test(trimText(submittedData.sha256, 64))
       ? trimText(submittedData.sha256, 64).toLowerCase()
       : (document as OnboardingDocument & { fileHashSha256?: string | null }).fileHashSha256 ?? '';
@@ -863,6 +953,13 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
   const allRequiredDocumentsSubmitted = requiredDocumentsSubmitted(
     applicableOnboardingDocuments(nextDocuments, publicFormAnswers),
   );
+  const receivedDocuments = nextDocuments.filter(document => document.receivedAt === now);
+  // A CNH separada não tem campo na tela; a identificação cobre o caso.
+  const missingRequired = applicableOnboardingDocuments(nextDocuments, publicFormAnswers)
+    .filter(document => document.id !== 'cnh' && isOnboardingDocumentRequired(document) && canCandidateUploadDocument(document));
+  if (missingRequired.length) {
+    return jsonError(`Anexe os documentos obrigatórios antes de enviar: ${missingRequired.map(document => presentOnboardingDocumentForAnswers(document, publicFormAnswers).label).join(', ')}.`);
+  }
   const shouldMoveToReview = data.currentStage === 'documents' || !data.currentStage;
   const submittedAt = new Date(now);
   const protocol = createSubmissionProtocol(submittedAt);
@@ -958,6 +1055,7 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
     publicFormSubmittedAt: data.publicFormSubmittedAt ?? now,
     publicFormLastSubmittedAt: now,
     publicFormRevision,
+    publicDraftProgress: null,
     ...closeOnboardingPublicLink(new Date(now)),
     ...(identityCorrectionConsumed ? {
       identityCorrection: {
@@ -1005,7 +1103,7 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
     allergyAcknowledgementText: notice.allergyAcknowledgementText,
     allergyConfirmationNote: notice.allergyConfirmationNote,
     allergyAcknowledged: true,
-    submittedDocumentIds: Object.keys(rawDocuments),
+    submittedDocumentIds: receivedDocuments.map(document => document.id),
     allRequiredDocumentsSubmitted,
     movedToReview: shouldMoveToReview,
     publicFormRevision,
@@ -1041,11 +1139,10 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
     session_id: sessionId,
     ip_address: clientEvidence(request).clientIp,
     user_agent: clientEvidence(request).userAgent,
-    document_ids: Object.keys(rawDocuments),
-    document_hashes_sha256: Object.fromEntries(Object.entries(rawDocuments).flatMap(([id, value]) => {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-      const hash = trimText((value as Record<string, unknown>).sha256, 64);
-      return /^[a-f0-9]{64}$/i.test(hash) ? [[id, hash]] : [];
+    document_ids: receivedDocuments.map(document => document.id),
+    document_hashes_sha256: Object.fromEntries(receivedDocuments.flatMap(document => {
+      const hash = trimText((document as OnboardingDocument & { fileHashSha256?: string | null }).fileHashSha256, 64);
+      return /^[a-f0-9]{64}$/i.test(hash) ? [[document.id, hash]] : [];
     })),
     submission_protocol: protocol,
     consentimento_imagem_voz_autorizado: imageVoiceAuthorized,
@@ -1057,7 +1154,10 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
     submitted_at: now,
     ...clientEvidence(request),
     at: now,
-  }, relatedWrites: [{ ref: doc.ref.collection('consentimentos_imagem_voz_historico').doc(protocol), data: {
+  }, relatedWrites: [
+    // Rascunho esvaziado junto com o envio: um arquivo já avaliado não pode voltar como novo.
+    { ref: onboardingDraftRef(doc.ref), data: { ...onboardingDraftOwner(data, doc.id), files: {} } },
+    { ref: doc.ref.collection('consentimentos_imagem_voz_historico').doc(protocol), data: {
     ...imageVoiceConsent,
     evento: imageVoiceAuthorized ? 'autorizacao_concedida' : 'autorizacao_nao_concedida',
     created_at: now,

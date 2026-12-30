@@ -719,9 +719,9 @@ export const POST = secureRoute({ contract: postContract, enforcer: onboardingEn
 
   const saved = await onboardingRef.get();
   return NextResponse.json({
-    process: {
+    process: redactOnboardingProcess({
       id: saved.id,
       ...((serializeHrValue(saved.data()) as Record<string, unknown>) ?? {}),
-    },
+    }, access),
   }, { status: 201 });
 });

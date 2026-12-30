@@ -572,8 +572,8 @@ test("central: autorização atual, paginação e proposta preservadas pelas API
     const { discardCancelledOnboardingDocuments } = await import("../../src/lib/hr/onboarding-document-discard.server.ts");
     const { registerOnboardingUpload, finishOnboardingUpload } = await import("../../src/lib/hr/onboarding-upload-scope.server.ts");
     const cancelled = "context-cancelled-admission", cancelledToken = "synthetic-cancelled-token", discardedPath = `hr/onboarding/${cancelledToken}/uploaded.pdf`;
-    const cancellation = await seed(hrDbAdmin, "onboardingProcesses", cancelled, { source: "recruitment", candidateId: "context-native-candidate", workspaceId: "coala", unitId: "central-unit-a", publicToken: cancelledToken, documents: [{ id: "identity_document", filePath: discardedPath, fileHashSha256: hash }] });
-    const claim = await registerOnboardingUpload(cancelledToken, discardedPath, "identity_document", hash);
+    const cancellation = await seed(hrDbAdmin, "onboardingProcesses", cancelled, { source: "recruitment", candidateId: "context-native-candidate", workspaceId: "coala", unitId: "central-unit-a", publicToken: cancelledToken, publicTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), documents: [{ id: "identity_document", filePath: discardedPath, fileHashSha256: hash }] });
+    const claim = await registerOnboardingUpload(cancelledToken, discardedPath, "identity_document", hash, "synthetic-download-token");
     assert.deepEqual((await claim.file.get()).get("subjectKeys"), ["hr.candidates:context-native-candidate"]);
     for (const collection of ["documentFiles", "documentStorageScopes"]) {
       const exact = await hrDbAdmin.collectionGroup(collection).where("subjectKeys", "array-contains", "hr.candidates:context-native-candidate").limit(5).get();
@@ -589,7 +589,7 @@ test("central: autorização atual, paginação e proposta preservadas pelas API
     const unrelatedPath = await put("hr/employee-documents/synthetic-person/documents/unrelated-existing/versions/01/original.pdf");
     await seed(hrDbAdmin, "employeeDocuments", "unrelated-existing", { employeeId: "synthetic-person", source: "manual", storagePath: unrelatedPath });
     await cancellation.update({ status: "cancelled", documentDiscard: { status: "pending" } });
-    await assert.rejects(registerOnboardingUpload(cancelledToken, discardedPath, "identity_document", hash), /não aceita mais/);
+    await assert.rejects(registerOnboardingUpload(cancelledToken, discardedPath, "identity_document", hash, "synthetic-download-token"), /não aceita mais/);
     const discarded = await discardCancelledOnboardingDocuments(cancelled, uid);
     assert.equal(discarded.status, "completed", JSON.stringify(discarded));
     for (const path of [discardedPath, privatePath, promotedPath]) assert.equal((await bucket.file(path).exists())[0], false, path);
@@ -604,8 +604,8 @@ test("central: autorização atual, paginação e proposta preservadas pelas API
     assert.equal((await cancellation.get()).get("status"), "cancelled");
     // An upload already in flight cannot become visible after cancellation.
     const race = "context-upload-cancellation-race", raceToken = "synthetic-racing-token", racePath = `hr/onboarding/${raceToken}/race.pdf`;
-    const raceParent = await seed(hrDbAdmin, "onboardingProcesses", race, { publicToken: raceToken, status: "collecting_documents" });
-    const racing = await registerOnboardingUpload(raceToken, racePath, "identity_document", hash);
+    const raceParent = await seed(hrDbAdmin, "onboardingProcesses", race, { publicToken: raceToken, status: "collecting_documents", publicTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    const racing = await registerOnboardingUpload(raceToken, racePath, "identity_document", hash, "synthetic-download-token");
     await raceParent.update({ status: "cancelled" });
     await put(racePath); await bucket.file(racePath).setMetadata({ metadata: { onboardingId: race } });
     assert.equal(await finishOnboardingUpload(racing), false);

@@ -30,6 +30,11 @@ export async function discardCancelledOnboardingDocuments(id: string, actorId: s
   const actorKeys = serviceActors.has(actorId) ? [] : [subjectKey({ namespace: "main.users", id: actorId })];
   const deadline = Date.now() + 45_000;
   try {
+  // Respostas não enviadas e leituras dos arquivos não têm por que sobreviver ao encerramento.
+  await Promise.all([
+    ref.collection("publicDrafts").doc("current").delete(),
+    hrDbAdmin.recursiveDelete(ref.collection("documentExtractions")),
+  ]);
   const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
   // Policy is verified during release; never imply that a provider recovery window was bypassed.
   const configuredRecovery = Number(globalThis.process.env.ONBOARDING_STORAGE_SOFT_DELETE_SECONDS);

@@ -18,7 +18,8 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 ### Planos avulsos ainda não unificados
 
 - **Evolução do comportamento dos agentes (22/12):** guia, registro e perfis reconciliados na implementação local, no worktree `Coala-OP-evolucao-agentes`, com situação em `docs/planos/plano-evolucao-agentes.md`. Instalação isolada conferida no Codex e no Claude. Piloto da Caixa teve 2/3 na referência e 3/3 na candidata, que continua em avaliação. Integração e ativação na raiz em uso pendentes. O pré-voo protegeu o perfil Scully local fora do manifesto.
-- **Identificação em delegações do Codex (28/12):** ajuste local em avaliação no plano de evolução dos agentes. A regra inclui a confirmação de modelo e esforço no pedido enviado a subagentes que iniciam sem o histórico da sessão. [Ficha da mudança](../engineering/governanca/evolucao-agentes/2026-12-28-identificacao-delegacao-codex.md).
+- **Identificação em delegações do Codex (28/12):** integrada em `main` pelo PR #1289. A regra inclui a confirmação de modelo e esforço no pedido enviado a subagentes que iniciam sem o histórico da sessão. A ativação na raiz em uso segue a [ficha da mudança](../engineering/governanca/evolucao-agentes/2026-12-28-identificacao-delegacao-codex.md).
+- **Adoção do Gover-Geral (28–29/12):** o piloto documental começou com a revisão `0.1.0`. A revisão `0.2.0` acrescenta o diagnóstico antes de corrigir às instruções locais. A adoção registra a referência fixada, o acompanhamento dos documentos e os critérios de retomada. [Registro de adoção](../engineering/governanca/adocao-gover-geral.md).
 
 ## Mapa de impacto
 
@@ -79,6 +80,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Admissão](plano-admissao.md): auditoria do fluxo, efetivação como CLT, ensaio Autentique.
 - [Onboarding e assinatura](plano-onboarding-integracao-documentos-assinatura.md): ensaio real; texto muito desatualizado.
 - **Aviso ao alternar entre integrações (29/12).** Correção local que restringe as respostas da consulta de assinaturas à integração selecionada. Sem impacto nas pendências de Admissão ou de Onboarding e assinatura.
+- **Devolução e envio de documentos da admissão (29–30/12).** Correção sobre os planos de Admissão e Onboarding: anexos salvos antes do envio, devolução com motivo e e-mail, CTPS substituída por número e série (sem travar quem já passou da conferência), envio bloqueado sem os obrigatórios e “Enviar novo link” para convite vencido. Revisada por Velma e Trinity; em publicação em 30/12, com os índices de `publicDrafts` e `documentExtractions` do banco de RH ativados antes do código. Pendentes: conferência visual, E2E do fluxo público e a tela nova de “Dados e ASO” com devolução por campo, aprovada em protótipo e em implementação em branch própria.
 - [Organizador de documentos](plano-correcao-organizador-documentos.md) ([checklist](../organizador-documentos-pendencias.md)): fila, testes, perfis e documentos legados.
 
 ### Documentos e privacidade
