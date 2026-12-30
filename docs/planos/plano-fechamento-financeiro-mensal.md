@@ -21,7 +21,7 @@ Cada conferência tem seu próprio "fechado"; nada consolida por competência.
 | Taxas MDR/Pix/antecipação | Reconhecidas na competência da venda; **bloqueio próprio** `closedThroughMonth`/`closedPeriods` só para taxas | `acquirer-fees/recognition*.ts` |
 | Despesas e provisões | Competência × vencimento × pagamento ([contrato](../contrato-contabil-despesas-financeiras.md)); previsão `forecast` substituída pelo real (`reconciled`) | `obligations/`, `expense-provision-reconciliation.server.ts`, [DAS](../procedimento-das-provisao-conciliacao.md) |
 | Fatura de cartão | Importar → Conciliar → Fechar (`closed`, gravado por SDK do cliente) → Pagamento (`reconcile`) | [fluxo](../engineering/flows/card-statements.md) |
-| Extrato Inter | `interStatementSync` a cada 15 min (6h–23h) com sugestão de vínculo; saldo exato exibido (#877) | `inter-statement-sync.server.ts`, `functions/src/inter-statement-jobs.ts` |
+| Extrato Inter | `interStatementSync` a cada 30 min (06h–23h30, Belém) com sugestão de vínculo; saldo exato exibido (#877) | `inter-statement-sync.server.ts`, `functions/src/inter-statement-jobs.ts` |
 | Folha | Fechamento da competência no DP | [plano RH](plano-jornada-fechamento-rh.md), `dashboard/dp/fechamento` |
 | CMV | Congelado por unidade/competência em `dreCmvClosures` (banco `coala`) via `mutateCmvClosure` | `dre/cmv-closure.server.ts` |
 | DRE | Marca resultado provisório e reúne pendências em "Conferir fontes"; exporta PDF/XLSX | [fluxo DRE](../engineering/flows/dre.md) |

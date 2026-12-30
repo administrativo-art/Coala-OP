@@ -20,7 +20,7 @@ async function serviceAuthorization() {
 
 // As retentativas persistidas aguardam a próxima janela regular de Belém.
 export const interStatementSync = onSchedule({
-  schedule: '*/15 6-23 * * *',
+  schedule: '*/30 6-23 * * *',
   timeZone: 'America/Belem',
   retryCount: 0,
   timeoutSeconds: 330,

@@ -1,11 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GoogleAuth } from 'google-auth-library';
+import { interPaymentReconciliation } from '../lib/inter-payment-jobs.js';
 import { interStatementSync } from '../lib/inter-statement-jobs.js';
 
 const origin = 'https://studio-qsrxz2aeqa-uc.a.run.app';
-const event = { scheduleTime: '2026-12-19T12:15:00Z' };
+const event = { scheduleTime: '2026-12-19T12:30:00Z' };
 const run = () => interStatementSync.run(event);
+
+test('agenda pagamentos e extrato a cada meia hora no fuso de Belém', () => {
+  const payment = interPaymentReconciliation.__endpoint.scheduleTrigger;
+  const statement = interStatementSync.__endpoint.scheduleTrigger;
+  assert.equal(payment.schedule, '*/30 * * * *');
+  assert.equal(statement.schedule, '*/30 6-23 * * *');
+  assert.equal(payment.timeZone, 'America/Belem');
+  assert.equal(statement.timeZone, 'America/Belem');
+});
 
 function setup(t) {
   // Este arquivo roda em processo isolado pelo node --test.
