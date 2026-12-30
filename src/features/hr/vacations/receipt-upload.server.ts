@@ -155,6 +155,9 @@ export async function getVacationReceiptPortal(token: string) {
   const vacation = snapshot.data();
   const workflow = vacation.workflow as DPVacationWorkflow | undefined;
   const now = new Date().toISOString();
+  if (!workflow || !['sent', 'correction_requested', 'receipt_received', 'completed'].includes(workflow.accountant.status)) {
+    throw publicError('Link inválido.', 404);
+  }
   if (!portalIsActive(workflow, now)) {
     throw publicError('Este link expirou. Solicite um novo acesso ao RH.', 410);
   }

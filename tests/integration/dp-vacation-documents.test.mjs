@@ -10,6 +10,7 @@ import { enableServerOnlyTestImports } from '../helpers/server-only-runtime.mjs'
 assertFirestoreEmulatorSafety({ projectId: 'demo-coala-repository' });
 enableServerOnlyTestImports('demo-coala-repository');
 const { adminApp, authAdmin, dbAdmin } = await import('../../src/lib/firebase-admin.ts');
+const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
 const { createInitialVacationWorkflow } = await import('../../src/lib/dp-vacation-workflow.ts');
 const route = await import('../../src/app/api/dp/vacations/[vacationId]/route.ts');
 const receiptRoute = await import('../../src/app/api/dp/vacations/[vacationId]/receipt-documents/route.ts');
@@ -203,15 +204,19 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
         method: 'POST', body: portalForm,
       }), { params: Promise.resolve({ token: portalToken }) });
     };
-    assert.equal((await postPortal()).status, 409);
+    const getPortal = () => portalRoute.GET(new NextRequest(`http://localhost/api/hr/vacation-accountant/${portalToken}`), {
+      params: Promise.resolve({ token: portalToken }),
+    });
+    assert.equal((await getPortal()).status, 404);
+    assert.equal((await postPortal()).status, 404);
+    await vacationRef.update({ 'workflow.accountant.status': 'sending' });
+    assert.equal((await getPortal()).status, 404);
     await vacationRef.update({ 'workflow.accountant': { ...signedWorkflow.accountant, status: 'sent' } });
     const fromPortal = await postPortal();
     assert.equal(fromPortal.status, 201, await fromPortal.text());
     assert.equal((await vacationRef.collection('receiptVersions').doc(portalId).get()).get('uploadedBy'), 'external:accountant');
     assert.equal((await vacationRef.get()).get('workflow.receipt.documents').length, 3);
-    const portal = await portalRoute.GET(new NextRequest(`http://localhost/api/hr/vacation-accountant/${portalToken}`), {
-      params: Promise.resolve({ token: portalToken }),
-    });
+    const portal = await getPortal();
     assert.equal(portal.status, 200);
     const { process: portalProcess } = await portal.json();
     assert.equal(portalProcess.uploadedCount, 1);
@@ -230,5 +235,35 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     const afterDiscard = (await vacationRef.get()).get('workflow');
     assert.equal(afterDiscard.accountant.status, 'failed');
     assert.ok(afterDiscard.receipt.documents.every((document) => document.status === 'discarded'));
+
+    const communicationId = `vacation_accountant_${vacationId}_1`;
+    const communication = hrDbAdmin.collection('emailCommunications').doc(communicationId);
+    t.after(() => communication.delete());
+    const acceptedAt = '2026-10-28T12:00:00Z';
+    const sendAccountant = () => route.PATCH(request('PATCH', vacationId, allowed, { action: 'send_accountant' }), context(vacationId));
+    await vacationRef.update({
+      'workflow.accountant': { ...signedWorkflow.accountant, status: 'sending', correctionRound: 1, communicationId,
+        recipientEmail: 'accounting@example.test', emailStatus: 'pending' },
+      'workflow.receipt.status': 'correction_requested',
+      'workflow.receipt.correctionReason': 'Razão sintética.',
+    });
+    await communication.set({ status: 'pending' });
+    assert.equal((await sendAccountant()).status, 409);
+    assert.equal((await vacationRef.get()).get('workflow.accountant.status'), 'sending');
+    await communication.set({ status: 'failed', providerId: 'synthetic-provider-id', acceptedAt });
+    const recovered = await sendAccountant();
+    assert.equal(recovered.status, 200, await recovered.clone().text());
+    assert.equal((await recovered.json()).vacation.idempotent, true);
+    const restored = (await vacationRef.get()).get('workflow');
+    assert.equal(restored.accountant.status, 'sent');
+    assert.equal(restored.accountant.correctionRound, 1);
+    assert.equal(restored.accountant.sentAt, acceptedAt);
+    assert.equal(restored.accountant.tokenHash, digest(portalToken));
+    assert.equal(restored.receipt.status, 'correction_requested');
+    assert.deepEqual(restored.receipt.documents, afterDiscard.receipt.documents);
+    const again = await sendAccountant();
+    assert.equal(again.status, 200);
+    const sentEvents = await dbAdmin.collection('dp_vacationEvents').where('vacationId', '==', vacationId).get();
+    assert.equal(sentEvents.docs.filter((event) => event.get('type') === 'VACATION_RECEIPT_CORRECTION_SENT').length, 1);
   });
 });

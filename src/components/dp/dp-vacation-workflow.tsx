@@ -790,6 +790,7 @@ export function DPVacationWorkflowPanel({
   const receiptAllDocumentsDiscarded = receiptReceived && receiptDocumentsRaw.length > 0 && receiptDocuments.length === 0;
   const accountantCanSend = ['ready_to_send', 'failed', 'correction_requested'].includes(workflow.accountant.status)
     && receiptDocuments.length === 0;
+  const accountantAwaitingConfirmation = workflow.accountant.status === 'sending';
   const receiptSelectionConfirmed = workflow.receipt.status !== 'correction_requested'
     && Boolean(workflow.receipt.selectedDocumentId || workflow.receipt.originalDocumentId);
   const paymentPaid = workflow.payment.status === 'paid';
@@ -1115,7 +1116,7 @@ export function DPVacationWorkflowPanel({
           ) : null}
           <div className="border-t border-emerald-100 px-4 py-3">
             <div className="flex flex-wrap items-center gap-2">
-              {noticeSigned && canApprove && accountantCanSend ? (
+              {noticeSigned && canApprove && (accountantCanSend || accountantAwaitingConfirmation) ? (
                 <Button
                   size="sm"
                   className="rounded-xl bg-emerald-600 hover:bg-emerald-700"
@@ -1123,7 +1124,7 @@ export function DPVacationWorkflowPanel({
                   onClick={() => onSendAccountant(record)}
                 >
                   {workflowBusy === 'accountant' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                  {workflow.accountant.status === 'failed' ? 'Tentar envio novamente' : 'Enviar à contabilidade'}
+                  {accountantAwaitingConfirmation ? 'Conferir envio' : workflow.accountant.status === 'failed' ? 'Tentar envio novamente' : 'Enviar à contabilidade'}
                 </Button>
               ) : null}
               {canApprove && record.status === 'APPROVED' && record.recordType !== 'venda'

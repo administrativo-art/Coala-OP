@@ -31,6 +31,12 @@ export type SendEmailResult = {
   id: string;
 };
 
+export class ResendHttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 type ResendErrorPayload = {
   message?: string;
   name?: string;
@@ -122,7 +128,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
 
   if (!response.ok) {
     const detail = "message" in payload && payload.message ? `: ${payload.message}` : "";
-    throw new Error(`O Resend recusou o envio (${response.status})${detail}`);
+    throw new ResendHttpError(response.status, `O Resend recusou o envio (${response.status})${detail}`);
   }
 
   if (!("id" in payload) || typeof payload.id !== "string") {
