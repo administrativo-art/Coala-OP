@@ -24,12 +24,16 @@ test('Firebase CLI keeps the callable minimatch and brace-expansion APIs used by
   assert.ok(files.every((file) => !file.name.endsWith('.mjs')));
 });
 
-test('glob 10 inside Firebase CLI retains its modern minimatch API', () => {
-  const globRequire = createRequire(firebaseRequire.resolve('glob'));
+test('Firebase CLI and its utilities share glob with the modern minimatch API', () => {
+  const globPath = firebaseRequire.resolve('glob');
+  const globRequire = createRequire(globPath);
   const minimatch = globRequire('minimatch') as { Minimatch: new (pattern: string) => { match: (path: string) => boolean } };
   const { globSync } = firebaseRequire('glob') as { globSync: (pattern: string, options: { cwd: string }) => string[] };
 
-  assert.equal(globRequire('minimatch/package.json').version, '11.0.10');
-  assert.equal(new minimatch.Minimatch('*.mjs').match('uber-direct-vpc.mjs'), true);
+  for (const dependency of ['archiver-utils', 'exegesis', 'rimraf']) {
+    const utilityRequire = createRequire(firebaseRequire.resolve(dependency));
+    assert.equal(utilityRequire.resolve('glob'), globPath);
+  }
+  assert.equal(new minimatch.Minimatch('*.{mjs,ts}').match('uber-direct-vpc.mjs'), true);
   assert.ok(globSync('uber-direct-vpc.mjs', { cwd: 'scripts' }).includes('uber-direct-vpc.mjs'));
 });
