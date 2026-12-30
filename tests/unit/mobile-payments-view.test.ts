@@ -67,6 +67,18 @@ test('a unidade vem do rateio, das pessoas ou do centro, sem nome de colaborador
   assert.deepEqual(mobileExpenseContext({ referenceResultCenterName: 'Centro administrativo' }).units, []);
 });
 
+test('o Pix de ASO sem despesa usa o mês local de emissão da solicitação', () => {
+  const aso = {
+    ...boleto, sourceType: 'aso', paymentRail: 'pix', barcodeSnapshot: undefined,
+    createdAt: '2027-01-01T02:30:00.000Z', scheduledFor: '2027-01-03', paidAt: '2027-01-03T13:00:00.000Z',
+  } as BankPaymentRequest;
+  assert.equal(toMobilePayment(aso).competence, '2026-12');
+  assert.equal(toMobilePayment({ ...aso, createdAt: '2027-01-01' }).competence, '2027-01');
+  assert.equal(toMobilePayment({ ...aso, createdAt: '' }).competence, null);
+  assert.equal(toMobilePayment(aso, mobileExpenseContext({ competenceMonth: '2027-01' })).competence, '2027-01');
+  assert.equal(toMobilePayment(boleto).competence, null);
+});
+
 test('o contexto da despesa não muda o favorecido e não vaza nome de colaborador', () => {
   const context = mobileExpenseContext({ supplier: 'Fornecedor na despesa', personAllocations: [{ employeeName: 'Pessoa Sintética', resultCenter: 'A' }] });
   const [item] = mobilePaymentsFor([{ ...boleto, expenseId: 'x' }], 'w', 'w', new Map([['x', context]]));
