@@ -13,6 +13,7 @@ const { adminApp, authAdmin, dbAdmin } = await import('../../src/lib/firebase-ad
 const { createInitialVacationWorkflow } = await import('../../src/lib/dp-vacation-workflow.ts');
 const route = await import('../../src/app/api/dp/vacations/[vacationId]/route.ts');
 const receiptRoute = await import('../../src/app/api/dp/vacations/[vacationId]/receipt-documents/route.ts');
+const receiptAssetRoute = await import('../../src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts');
 const portalRoute = await import('../../src/app/api/hr/vacation-accountant/[token]/route.ts');
 const { requireUser } = await import('../../src/lib/auth-server.ts');
 const { uploadDpVacationReceipt } = await import('../../src/features/hr/vacations/server.ts');
@@ -126,14 +127,15 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     const secondDpPdf = '%PDF-1.4 independent synthetic receipt';
     const portalPdf = '%PDF-1.4 second synthetic receipt';
     const digest = (data) => createHash('sha256').update(data).digest('hex');
-    const dpId = `receipt_${digest(dpPdf).slice(0, 32)}`;
-    const secondDpId = `receipt_${digest(secondDpPdf).slice(0, 32)}`;
+    const dpId = `receipt_${digest(`dp_operator:${digest(dpPdf)}`).slice(0, 32)}`;
+    const secondDpId = `receipt_${digest(`dp_operator:${digest(secondDpPdf)}`).slice(0, 32)}`;
     const portalId = `receipt_${digest(portalPdf).slice(0, 32)}`;
+    const sameBytesPortalId = `receipt_${digest(dpPdf).slice(0, 32)}`;
     const prefixPath = `hr/vacations/${vacationId}/receipt/original/`;
     t.after(async () => {
       const [files] = await bucket.getFiles({ prefix: prefixPath });
       await Promise.all([
-        ...[dpId, secondDpId, portalId].map((id) => vacationRef.collection('receiptVersions').doc(id).delete()),
+        ...[dpId, secondDpId, portalId, sameBytesPortalId].map((id) => vacationRef.collection('receiptVersions').doc(id).delete()),
         ...files.map((file) => file.delete({ ignoreNotFound: true })),
       ]);
     });
@@ -166,8 +168,8 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     assert.equal(afterUpload.receipt.documents.length, 2);
     assert.ok(afterUpload.receipt.documents.every((document) => document.uploadedBy === `${prefix}-allowed`
       && document.status === 'review_pending' && !document.analysis));
-    assert.equal(afterUpload.accountant.status, 'receipt_received');
-    assert.equal(afterUpload.accountant.tokenHash, null);
+    assert.equal(afterUpload.accountant.status, 'failed');
+    assert.equal(afterUpload.accountant.tokenHash, digest(portalToken));
     assert.equal(afterUpload.accountant.sentAt ?? null, null);
     assert.equal(afterUpload.payment.status, 'not_started');
     assert.equal(afterUpload.receipt.selectedDocumentId, null);
@@ -176,20 +178,32 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     assert.notEqual(storedPath, unlinkedPath);
     const [originalPdf] = await bucket.file(storedPath).download();
     assert.equal(originalPdf.toString(), dpPdf);
+    const readReceipt = (bearer) => receiptAssetRoute.GET(new NextRequest(`http://localhost/api/dp/vacations/${vacationId}/receipt-documents/${dpId}`, {
+      headers: bearer ? { Authorization: `Bearer ${bearer}` } : {},
+    }), { params: Promise.resolve({ vacationId, documentId: dpId }) });
+    assert.equal((await readReceipt(null)).status, 401);
+    assert.equal((await readReceipt(outside)).status, 403);
+    const authorizedRead = await readReceipt(allowed);
+    assert.equal(authorizedRead.status, 200, await authorizedRead.clone().text());
+    assert.equal(authorizedRead.headers.get('X-Content-SHA256'), digest(dpPdf));
+    assert.equal(await authorizedRead.text(), dpPdf);
+    await vacationRef.update({ workspaceId: 'second-workspace-demo' });
+    assert.equal((await readReceipt(allowed)).status, 404);
+    await vacationRef.update({ workspaceId: FieldValue.delete() });
     const dpEvents = await dbAdmin.collection('dp_vacationEvents').where('vacationId', '==', vacationId).limit(20).get();
     const uploadEvents = dpEvents.docs.filter(doc => doc.get('type') === 'VACATION_RECEIPT_FILES_UPLOADED');
     assert.equal(uploadEvents.length, 2);
     assert.equal(uploadEvents[0].get('actorId'), `${prefix}-allowed`);
     assert.equal(uploadEvents[0].get('data.source'), 'dp_operator');
 
-    const postPortal = () => {
+    const postPortal = (contents = portalPdf, name = 'recibo-contabilidade.pdf') => {
       const portalForm = new FormData();
-      portalForm.append('file', new File([portalPdf], 'recibo-contabilidade.pdf', { type: 'application/pdf' }));
+      portalForm.append('file', new File([contents], name, { type: 'application/pdf' }));
       return portalRoute.POST(new NextRequest(`http://localhost/api/hr/vacation-accountant/${portalToken}`, {
         method: 'POST', body: portalForm,
       }), { params: Promise.resolve({ token: portalToken }) });
     };
-    assert.equal((await postPortal()).status, 404);
+    assert.equal((await postPortal()).status, 409);
     await vacationRef.update({ 'workflow.accountant': { ...signedWorkflow.accountant, status: 'sent' } });
     const fromPortal = await postPortal();
     assert.equal(fromPortal.status, 201, await fromPortal.text());
@@ -202,5 +216,19 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     const { process: portalProcess } = await portal.json();
     assert.equal(portalProcess.uploadedCount, 1);
     assert.deepEqual(portalProcess.uploadedFiles.map((file) => file.fileName), ['recibo-contabilidade.pdf']);
+    const independentPortalUpload = await postPortal(dpPdf, 'recibo-tambem-recebido-pelo-dp.pdf');
+    assert.equal(independentPortalUpload.status, 201, await independentPortalUpload.text());
+    assert.equal((await postPortal(dpPdf)).status, 409);
+
+    await vacationRef.update({ 'workflow.accountant': signedWorkflow.accountant });
+    for (const document of [dpId, secondDpId, portalId, sameBytesPortalId]) {
+      const discarded = await route.PATCH(request('PATCH', vacationId, allowed, {
+        action: 'discard_receipt_document', documentId: document, reason: 'Arquivo sintético descartado.',
+      }), context(vacationId));
+      assert.equal(discarded.status, 200, await discarded.text());
+    }
+    const afterDiscard = (await vacationRef.get()).get('workflow');
+    assert.equal(afterDiscard.accountant.status, 'failed');
+    assert.ok(afterDiscard.receipt.documents.every((document) => document.status === 'discarded'));
   });
 });

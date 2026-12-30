@@ -261,7 +261,9 @@ async function persistVacationReceipt(params: ReceiptUploadInput, access: Receip
     const buffer = Buffer.from(await file.arrayBuffer());
     if (!validFileSignature(buffer, mimeType)) throw publicError(`O arquivo ${file.name} não possui um formato válido.`, 400);
     const hashSha256 = createHash('sha256').update(buffer).digest('hex');
-    const id = `receipt_${hashSha256.slice(0, 32)}`;
+    // A contabilidade não deve distinguir a existência de um anexo interno por um conflito de ID.
+    const idHash = manualReview ? createHash('sha256').update('dp_operator:').update(hashSha256).digest('hex') : hashSha256;
+    const id = `receipt_${idHash.slice(0, 32)}`;
     return { file, buffer, mimeType, hashSha256, id, storagePath: '' };
   }));
   if (prepared.reduce((total, item) => total + item.buffer.length, 0) > MAX_RECEIPT_BATCH_BYTES) {
@@ -343,6 +345,9 @@ async function persistVacationReceipt(params: ReceiptUploadInput, access: Receip
         throw publicError('Um dos arquivos selecionados já foi enviado.', 409);
       }
       const existingDocuments = vacationReceiptDocuments(workflow!.receipt);
+      if (manualReview && existingDocuments.some((document) => prepared.some((item) => item.hashSha256 === document.hashSha256))) {
+        throw publicError('Um dos arquivos selecionados já foi enviado.', 409);
+      }
       if (existingDocuments.length + prepared.length > MAX_RECEIPT_DOCUMENTS) {
         throw publicError(`Este processo aceita no máximo ${MAX_RECEIPT_DOCUMENTS} arquivos.`, 409);
       }
@@ -379,12 +384,9 @@ async function persistVacationReceipt(params: ReceiptUploadInput, access: Receip
         ...workflow!,
         currentStage: 'receipt_review',
         steps,
-        accountant: {
-          ...workflow.accountant,
-          status: 'receipt_received',
-          lastError: null,
-          ...(accountantLinkWasInactive ? { tokenHash: null, tokenExpiresAt: null } : {}),
-        },
+        accountant: accountantLinkWasInactive
+          ? workflow.accountant
+          : { ...workflow.accountant, status: 'receipt_received', lastError: null },
         receipt: {
           ...workflow!.receipt,
           status: canReview ? 'review_pending' : 'processing',
