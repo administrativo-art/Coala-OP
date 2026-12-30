@@ -489,3 +489,5 @@ Os campos preexistentes `requestedBy.userId` e `reviewedBy.userId` de `repositio
 ### A8 · Versões de fatura
 
 Em `cardStatements/{id}/imports`, os campos de autoria preexistentes `createdBy`, `previewedBy` e `appliedBy` ficam registrados como indisponíveis para consulta por pessoa, inclusive por administrador. A consulta exige integração futura com a autorização da fatura e da conta. A retenção segue a política financeira.
+
+29/12/2026 — Admissão: o rascunho do formulário público fica em `onboardingProcesses/{id}/publicDrafts/current` e o aviso de devolução em `emailCommunications`, ambos com `subjectKeys` da referência nativa do processo (fontes `admission-public-drafts` e `onboarding-return-emails`, `documents-admin`/`admin-global`/`document-policy`). Processos sem referência nativa ficam com a lista vazia. Os demais comunicados de `emailCommunications` ainda não gravam titular. O rascunho é esvaziado no envio e apagado no descarte. Sem execução em banco real nem backfill.

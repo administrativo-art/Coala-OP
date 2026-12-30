@@ -4,6 +4,8 @@ import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
 import { NextResponse } from 'next/server';
 
 import { serializeHrValue } from '@/features/hr/lib/server-access';
+import { redactOnboardingProcess } from '@/features/hr/onboarding/process-redaction.server';
+import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 
 export const runtime = 'nodejs';
@@ -35,10 +37,12 @@ export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }
     }))
     .sort((a, b) => String(b.appliedAt ?? b.updatedAt ?? '').localeCompare(String(a.appliedAt ?? a.updatedAt ?? '')));
 
+  // Mesma regra de unidade da tela de integração.
   const onboardingProcesses = onboardingSnap.docs
+    .filter((doc) => canAccessOnboardingProcess(access, { workspaceId: access.workspaceId, ...doc.data() }))
     .map((doc): Record<string, unknown> => ({
       id: doc.id,
-      ...((serializeHrValue(doc.data()) as Record<string, unknown>) ?? {}),
+      ...redactOnboardingProcess((serializeHrValue(doc.data()) as Record<string, unknown>) ?? {}, access),
     }))
     .sort((a, b) => String(b.createdAt ?? b.updatedAt ?? '').localeCompare(String(a.createdAt ?? a.updatedAt ?? '')));
 

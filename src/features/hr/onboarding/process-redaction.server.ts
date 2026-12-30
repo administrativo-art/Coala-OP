@@ -1,3 +1,5 @@
+import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
+import { DOCUMENT_ANALYSIS_UNAVAILABLE } from '@/lib/hr/employee-document-options';
 import type { assertFormalizationAccess } from '@/features/hr/lib/server-access';
 import { hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
 
@@ -38,16 +40,32 @@ export function redactOnboardingProcess(
     delete result.consentimento_imagem_voz;
     delete result.publicPrivacyAcceptance;
   }
+  // Quem tem o link age como a pessoa: o de pessoa física segue só por e-mail.
+  result.ctpsMissing = onboardingCtpsMissing(result);
+  result.hasPublicLink = typeof result.publicToken === 'string' && result.publicToken.length > 0;
+  if (result.employmentRelationshipType !== 'pj') delete result.publicToken;
   if (!allowed('onboarding.manage')) {
     delete result.publicToken;
     delete result.publicTokenExtendedBy;
   }
-  if (!allowed('documents.view')) {
+  const canViewDocuments = allowed('documents.view');
+  if (Array.isArray(result.documents) || !canViewDocuments) {
     const documents = Array.isArray(result.documents) ? result.documents : [];
     result.documents = documents.map(entry => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
       const document = { ...(entry as Record<string, unknown>) };
+      if (canViewDocuments) {
+        const analysis = document.aiAnalysis;
+        if (analysis && typeof analysis === 'object'
+          && (Reflect.get(analysis, 'status') === 'fallback' || Reflect.get(analysis, 'provider') === 'local_fallback')) {
+          document.aiAnalysis = {
+            ...analysis, issues: [DOCUMENT_ANALYSIS_UNAVAILABLE], warnings: [], documentTypeConfidence: null,
+          };
+        }
+        return document;
+      }
       delete document.fileUrl;
+      delete document.filePath;
       delete document.storagePath;
       delete document.hashSha256;
       delete document.fileHashSha256;
@@ -66,7 +84,7 @@ export function redactOnboardingProcess(
       ? { ...(result.publicFormAnswers as Record<string, unknown>) }
       : null;
     if (answers) {
-      for (const key of ['cpf', 'rg', 'identityNumber', 'bankName', 'bankAgency', 'bankAccount', 'pixKey']) delete answers[key];
+      for (const key of ['cpf', 'rg', 'identityNumber', 'bankName', 'bankAgency', 'bankAccount', 'pixKey', 'ctpsNumber', 'ctpsSeries']) delete answers[key];
       if (Array.isArray(answers.children)) {
         answers.children = answers.children.map(child => {
           if (!child || typeof child !== 'object' || Array.isArray(child)) return child;

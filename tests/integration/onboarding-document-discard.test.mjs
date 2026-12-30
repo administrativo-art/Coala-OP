@@ -27,6 +27,7 @@ test("envio público de PDF só armazena e registra os bytes originais de arquiv
     publicToken: token, status: "collecting_documents",
     publicTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     documents: [{ id: "synthetic_pdf", status: "pending" }],
+    publicPrivacyAcceptance: { noticeVersion: "1.1" },
   });
   t.after(async () => {
     const [objects] = await bucket.getFiles({ prefix });

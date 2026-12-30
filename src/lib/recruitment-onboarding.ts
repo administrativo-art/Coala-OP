@@ -1,3 +1,4 @@
+import { isRetiredOnboardingDocument } from '@/features/hr/onboarding/document-applicability';
 import type {
   OnboardingDocument,
   OnboardingDocumentTemplate,
@@ -58,14 +59,6 @@ export const DEFAULT_ONBOARDING_DOCUMENTS: OnboardingDocumentTemplate[] = [
     description: 'Envie uma foto atual, nítida, de frente, com o rosto descoberto e fundo neutro. São aceitos JPG e PNG.',
     required: true,
     order: 1,
-  },
-  {
-    id: 'ctps',
-    label: 'Carteira de Trabalho (CTPS)',
-    documentTypeCode: 'WORK_CARD',
-    description: 'Se for digital, envie o comprovante/PDF gerado no app Carteira de Trabalho Digital. Se for física, envie a página da foto e o verso com os dados pessoais.',
-    required: true,
-    order: 2,
   },
   {
     id: 'pis',
@@ -272,6 +265,8 @@ export function mergeOnboardingDocumentModels(
 
   return normalizeOnboardingDocumentTemplates(merged)
     .filter(document => document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION')
+    // Cargos e funções salvos antes ainda podem listar documentos aposentados.
+    .filter(document => !isRetiredOnboardingDocument(document))
     .map((document) => document.id === 'profile_photo'
       ? { ...document, documentTypeCode: 'PROFILE_PHOTO', required: true }
       : document);
