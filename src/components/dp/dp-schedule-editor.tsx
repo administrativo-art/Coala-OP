@@ -2717,9 +2717,11 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
       });
     }
     for (const week of current?.weeks ?? []) {
+      const hours = week.workedMinutes === null ? '' : ` · ${Math.floor(week.workedMinutes / 60)}h${String(week.workedMinutes % 60).padStart(2, '0')}`;
+      const rest = week.required === 0 ? 'férias aprovadas' : `${week.granted}/${week.required}${hours}`;
       notes.push({
         tone: week.complete && week.granted < week.required ? 'warn' : 'muted',
-        text: `Semana ${format(parseISO(week.start), 'dd/MM')} a ${format(parseISO(week.end), 'dd/MM')}: ${week.granted}/${week.required}${week.workedMinutes !== null ? ` · ${Math.floor(week.workedMinutes / 60)}h${String(week.workedMinutes % 60).padStart(2, '0')}` : ''}${!week.complete ? ' · continua no mês seguinte' : ''}`,
+        text: `Semana ${format(parseISO(week.start), 'dd/MM')} a ${format(parseISO(week.end), 'dd/MM')}: ${rest}${!week.complete ? ' · continua no mês seguinte' : ''}`,
       });
     }
     return {
