@@ -21,6 +21,17 @@ Use `DD/MM/AAAA` para datas completas e `DD/MM/AAAA, HH:mm` quando o horário fi
 
 Preserve ISO nos dados de origem, armazenamento, APIs, integrações, identificadores, logs técnicos e valores exigidos por campos nativos de data. Formate os textos visíveis na apresentação, como **Vendas de 17/09/2026**.
 
+## Colunas lado a lado
+
+Decisão do programador em 30/12/2026: a tela precisa ficar em colunas também no notebook com zoom de 100% (cerca de 1270 px úteis), sem depender de o usuário reduzir para 90%.
+
+| Quando a tela for | A partir de | Larguras | Abaixo disso |
+|---|---|---|---|
+| Documento + dados para conferir | 1180 px (`min-[1180px]:`) | documento `1.4fr`, dados `1fr` | dados abaixo do documento |
+| Lista de itens + conteúdo aberto | 1024 px (`lg:`) | lista `320px`, conteúdo no restante | lista acima do conteúdo |
+
+Não use `xl:` (1280 px) para abrir a primeira coluna lado a lado: no notebook a 100% a tela empilha. Confira a mudança a 1272 px de largura.
+
 ## Índice
 - [Estrutura de página e navegação](estrutura-e-navegacao.md)
 - [Barra lateral](barra-lateral.md)
