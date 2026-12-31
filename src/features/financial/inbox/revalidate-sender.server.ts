@@ -15,8 +15,10 @@ export async function revalidateFinancialInboxSender(id: string, workspaceId: st
   const fromAddress: unknown = snapshot.get("fromAddress");
   const senderDomain: unknown = snapshot.get("senderDomain");
   const messageId: unknown = snapshot.get("messageId");
+  const priorStatus: unknown = snapshot.get("senderAuthentication.status");
+  const hasProviderResult = snapshot.get("senderAuthentication.source") === "resend";
   if (!snapshot.exists || snapshot.get("workspaceId") !== workspaceId || snapshot.get("provider") !== "resend"
-    || snapshot.get("senderAuthentication.source") === "resend"
+    || (hasProviderResult && (priorStatus === "pass" || priorStatus === "fail"))
     || snapshot.get("status") === "ignored" || snapshot.get("status") === "archived"
     || snapshot.get("rawArchiveOperation") || snapshot.get("documentAnalysisOperation")
     || typeof providerEmailId !== "string" || !providerEmailId
@@ -27,9 +29,10 @@ export async function revalidateFinancialInboxSender(id: string, workspaceId: st
   const received = await retrieveReceivedEmail(providerEmailId, apiKey).catch(() => null);
   if (!received || received.id !== providerEmailId || typeof received.from !== "string"
     || extractEmailAddress(received.from) !== fromAddress
-    || (messageId && received.message_id?.trim() !== messageId)) return;
+    || (messageId && (typeof received.message_id !== "string" || received.message_id.trim() !== messageId))) return;
 
   const senderAuthentication = financialInboxSenderAuthentication(received.authentication?.dmarc, senderDomain);
+  if (hasProviderResult && priorStatus === "unknown" && senderAuthentication.status === "unknown") return;
   await financialDbAdmin.runTransaction(async (transaction) => {
     const current = await transaction.get(reference);
     if (!current.updateTime || !snapshot.updateTime?.isEqual(current.updateTime)) return;

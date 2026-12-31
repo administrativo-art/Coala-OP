@@ -262,6 +262,12 @@ test("revalida o remetente legado pela Resend sem efeitos na cobrança", async (
   });
 
   await source.set(legacy);
+  response = { ...provided, authentication: { dmarc: "gray" } };
+  await revalidateFinancialInboxSender(id, "coala");
+  const inconclusive = await source.get();
+  assert.equal(inconclusive.get("senderAuthentication.status"), "unknown");
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.ok(inconclusive.updateTime.isEqual((await source.get()).updateTime));
   response = provided;
   await revalidateFinancialInboxSender(id, "coala");
   const confirmed = (await source.get()).data();
@@ -273,7 +279,7 @@ test("revalida o remetente legado pela Resend sem efeitos na cobrança", async (
   assert.notEqual(confirmed.updatedAt, legacy.updatedAt);
   await revalidateFinancialInboxSender(id, "coala");
   assert.deepEqual((await source.get()).data(), confirmed);
-  assert.equal(requests, 4);
+  assert.equal(requests, 6);
 });
 
 test("gravação incerta de anexo segura claim, espera anexos paralelos e exige censo antes de retry", async (t) => {
