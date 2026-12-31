@@ -70,6 +70,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 ## Publicados com pendência
 
 ### Ponto, DP e folha
+- **Disponibilidade do REP-P:** o ajuste de inicialização do Next.js do item 13.2 segue para revisão. Verificar a revisão candidata no CI e confirmar a primeira navegação, a sonda e a recuperação de falha controlada no App Hosting isolado antes de publicar.
 - [Jornada](plano-jornada-fechamento-rh.md) e [REP-P](plano-rep-p-controle-de-ponto.md): parecer jurídico, INPI e atestados, piloto e offline em aparelho, aditivo e aviso, saída do Bizneo, liquidação do banco de horas.
 - [Fechamento do ponto e hora extra](plano-fechamento-ponto-politica-hora-extra.md): noturno desligado, participação restrita, dúvidas jurídicas do banco.
 - [Folha](plano-fechamento-mensal-folha.md): assinaturas presas, recusa pela Autentique sem documento tarjado, lembrete, disponibilização após Pix; recibo corrigido aguarda contador e advogado.

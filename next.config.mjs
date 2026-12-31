@@ -47,6 +47,7 @@ const nextConfig = {
     ignoreBuildErrors: skipNextBuildTypecheck,
   },
   experimental: {
+    preloadEntriesOnStart: false,
     // O padrão conservador continua em um worker. O App Hosting opta por dois
     // via variável BUILD, sem voltar a derivar uma quantidade irrestrita do host.
     cpus: nextBuildCpus,
