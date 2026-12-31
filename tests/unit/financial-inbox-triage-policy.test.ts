@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { classifyFinancialEmail } from "../../src/features/financial/inbox/parser";
-import { financialInboxSenderAuthentication, shouldAttemptFinancialInboxDocumentAi, triageFinancialInboxMessage, validatedTrustedInboxSuppliers } from "../../src/features/financial/inbox/triage-policy";
+import { financialInboxSenderAuthentication, hasVerifiedInboxSender, shouldAttemptFinancialInboxDocumentAi, triageFinancialInboxMessage, validatedTrustedInboxSuppliers } from "../../src/features/financial/inbox/triage-policy";
+import { resendSenderMailbox } from "../../src/features/financial/inbox/resend-mailbox";
 import { shouldUseFinancialDocumentAi } from "../../src/features/financial/inbox/document-ai-policy";
 import { disabledInboxBankAutomationPolicy, inboxBankAutomationGuard } from "../../src/features/financial/inbox/automation-policy";
 import type { FinancialInboxAttachment } from "../../src/features/financial/inbox/types";
@@ -39,20 +40,29 @@ test("fornecedor conhecido exige DMARC, política persistida, domínio exato e C
     attachments: [storedPdf], trustedSuppliers }).knownSupplier, false);
   assert.equal(triageFinancialInboxMessage({ classification, senderDomain: "evil.billing.example.org", senderAuthenticated: true,
     attachments: [storedPdf], trustedSuppliers }).knownSupplier, false);
-  assert.equal(financialInboxSenderAuthentication({ "Authentication-Results": "mx; dmarc=pass header.from=billing.example.org" },
-    "billing.example.org").status, "pass");
-  assert.equal(financialInboxSenderAuthentication({ "authentication-results": "mx; dmarc=pass header.from=evil.example.org" },
-    "billing.example.org").status, "fail");
-  assert.equal(financialInboxSenderAuthentication({ "authentication-results":
-    "mx; dmarc=fail header.from=billing.example.org; dmarc=pass header.from=evil.example.org" },
-  "billing.example.org").status, "fail");
-  assert.equal(financialInboxSenderAuthentication({ "authentication-results":
-    "mx; dmarc=pass header.from=billing.example.org header.from=evil.example.org" },
-  "billing.example.org").status, "fail");
-  assert.equal(financialInboxSenderAuthentication({
-    "Authentication-Results": "mx; dmarc=pass header.from=billing.example.org",
-    "authentication-results": "other; dmarc=fail header.from=billing.example.org",
-  }, "billing.example.org").status, "fail");
+});
+
+test("somente a avaliação DMARC da Resend autentica o domínio", () => {
+  const domain = "billing.example.org";
+  const message = { provider: "resend", senderDomain: domain } as const;
+  const pass = financialInboxSenderAuthentication("pass", domain);
+  assert.equal(hasVerifiedInboxSender({ ...message, senderAuthentication: pass }), true);
+  assert.equal(hasVerifiedInboxSender({ ...message, senderAuthentication: { ...pass, source: undefined } }), false);
+  assert.equal(hasVerifiedInboxSender({ ...message, senderDomain: "other.example.org", senderAuthentication: pass }), false);
+  assert.equal(financialInboxSenderAuthentication("fail", domain).status, "fail");
+  assert.equal(financialInboxSenderAuthentication("pass", null).status, "unknown");
+  for (const unavailable of [null, undefined, "gray", "processing_failed", "unknown", "dmarc=pass"]) {
+    assert.equal(financialInboxSenderAuthentication(unavailable, domain).status, "unknown");
+  }
+});
+
+test("DMARC se refere à caixa postal única e não ao nome apresentado", () => {
+  assert.deepEqual(resendSenderMailbox('"Financeiro <apelido@another.example>" <Billing@Example.com>'),
+    { address: "billing@example.com", domain: "example.com" });
+  assert.deepEqual(resendSenderMailbox("billing@example.com"), { address: "billing@example.com", domain: "example.com" });
+  assert.equal(resendSenderMailbox("billing@example.com, alias@another.example"), null);
+  assert.equal(resendSenderMailbox("Equipe: billing@example.com;"), null);
+  assert.equal(resendSenderMailbox("billing@example.com\r\nFrom: alias@another.example"), null);
 });
 
 test("automação ao Inter permanece bloqueada mesmo com política completa", () => {
