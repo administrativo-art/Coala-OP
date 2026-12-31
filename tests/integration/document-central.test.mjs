@@ -13,6 +13,7 @@ const { authAdmin, dbAdmin, adminApp } = await import("../../src/lib/firebase-ad
 const { hrDbAdmin } = await import("../../src/lib/firebase-rh-admin.ts");
 const { financialDbAdmin } = await import("../../src/lib/firebase-financial-admin.ts");
 const { ingestFinancialEmail } = await import("../../src/features/financial/inbox/ingest.server.ts");
+const { revalidateFinancialInboxSender } = await import("../../src/features/financial/inbox/revalidate-sender.server.ts");
 const { analyzeFinancialInboxMessage } = await import("../../src/features/financial/inbox/workflow.server.ts");
 const { classifyFinancialEmail } = await import("../../src/features/financial/inbox/parser.ts");
 const work = await import("../../src/app/api/documents/work-items/route.ts");
@@ -182,7 +183,7 @@ test("recepção concorrente exige claim antes do arquivo e callback repetido é
   const bucket = getStorage(adminApp).bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
   t.after(async () => { const events = await message.collection("events").get(); await Promise.all(events.docs.map((entry) => entry.ref.delete())); await message.delete(); await claim.delete(); await bucket.file(rawPath).delete({ ignoreNotFound: true }); });
   const rawUrl = `https://resend.com/synthetic/${emailId}`;
-  const input = { eventId: `event-${emailId}`, eventAt: "2026-11-03T00:00:00.000Z", emailId, apiKey: "synthetic", received: { from: "newsletter@example.com", to: ["financeiro@example.com"], subject: "Promoção da semana", text: "Oferta comercial sem cobrança", attachments: [], raw: { download_url: rawUrl } } };
+  const input = { eventId: `event-${emailId}`, eventAt: "2026-11-03T00:00:00.000Z", emailId, apiKey: "synthetic", received: { id: emailId, authentication: { dmarc: "pass" }, from: "newsletter@example.com", to: ["financeiro@example.com"], subject: "Promoção da semana", text: "Oferta comercial sem cobrança", attachments: [], raw: { download_url: rawUrl } } };
   const priorFetch = globalThis.fetch;
   let enterDownload, releaseDownload;
   const entered = new Promise((resolve) => { enterDownload = resolve; });
@@ -190,6 +191,8 @@ test("recepção concorrente exige claim antes do arquivo e callback repetido é
   globalThis.fetch = (url, options) => String(url) === rawUrl ? (enterDownload(), gate.then(() => new Response(Buffer.from("From: newsletter@example.com\r\nSubject: Promoção\r\n\r\nOferta")))) : priorFetch(url, options);
   let first;
   try {
+    await assert.rejects(ingestFinancialEmail({ ...input, received: { ...input.received, id: "different-id" } }), /identidade do e-mail/);
+    assert.equal((await claim.get()).exists, false);
     const original = ingestFinancialEmail(input);
     await entered;
     await assert.rejects(ingestFinancialEmail(input), /aguarda conclusão ou reconciliação/);
@@ -199,7 +202,101 @@ test("recepção concorrente exige claim antes do arquivo e callback repetido é
   } finally { releaseDownload(); globalThis.fetch = priorFetch; }
   assert.equal(first.duplicate, false);
   assert.equal((await claim.get()).get("state"), "completed");
+  assert.deepEqual((await message.get()).get("senderAuthentication"), {
+    status: "pass", method: "dmarc", authenticatedDomain: "example.com", source: "resend",
+  });
   assert.equal((await ingestFinancialEmail(input)).duplicate, true);
+});
+
+test("revalida o remetente legado pela Resend sem efeitos na cobrança", async (t) => {
+  const id = "sender-auth-legacy";
+  const source = financialDbAdmin.collection("financialInboxMessages").doc(id);
+  const legacy = {
+    workspaceId: "coala",
+    provider: "resend",
+    providerEmailId: id,
+    messageId: "<original@example.org>",
+    fromAddress: "billing@example.org",
+    senderDomain: "example.org",
+    senderAuthentication: { status: "fail", method: "dmarc", authenticatedDomain: null },
+    status: "suggestion_available",
+    paymentRequestId: null,
+    updatedAt: "2026-12-30T08:00:00.000Z",
+  };
+  await source.set(legacy);
+  const priorKey = process.env.RESEND_API_KEY;
+  process.env.RESEND_API_KEY = "synthetic";
+  t.after(async () => {
+    if (priorKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = priorKey;
+    await source.delete();
+  });
+
+  const provided = {
+    id,
+    from: "Fornecedor <billing@example.org>",
+    message_id: legacy.messageId,
+    authentication: { dmarc: "pass" },
+    headers: {
+      "Authentication-Results": "mx; dmarc=pass header.from=example.org",
+      "authentication-results": "relay; dmarc=pass header.from=example.org",
+    },
+  };
+  let response = { ...provided, id: "other-message" };
+  let requests = 0;
+  let finishDelayed;
+  let replyDelayed;
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    if (String(url) !== "https://api.resend.com/emails/receiving/" + id + "?html_format=cid") {
+      return originalFetch(url, options);
+    }
+    requests += 1;
+    if (response === null) {
+      return new Promise((resolve) => {
+        finishDelayed = resolve;
+        replyDelayed();
+      });
+    }
+    return Promise.resolve(Response.json(response));
+  });
+
+  await revalidateFinancialInboxSender(id, "other-workspace");
+  assert.equal(requests, 0);
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.deepEqual((await source.get()).data(), legacy);
+  response = { ...provided, from: "billed@example.org" };
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.deepEqual((await source.get()).data(), legacy);
+  response = { ...provided, authentication: { dmarc: "fail" } };
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.deepEqual((await source.get()).get("senderAuthentication"), {
+    status: "fail", method: "dmarc", authenticatedDomain: null, source: "resend",
+  });
+
+  await source.set(legacy);
+  response = null;
+  const awaitingProvider = new Promise((resolve) => { replyDelayed = resolve; });
+  const concurrent = revalidateFinancialInboxSender(id, "coala");
+  await awaitingProvider;
+  response = { ...provided, authentication: { dmarc: "gray" } };
+  await revalidateFinancialInboxSender(id, "coala");
+  const inconclusive = await source.get();
+  assert.equal(inconclusive.get("senderAuthentication.status"), "unknown");
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.ok(inconclusive.updateTime.isEqual((await source.get()).updateTime));
+  finishDelayed(Response.json(provided));
+  await concurrent;
+  const confirmed = (await source.get()).data();
+  assert.deepEqual(confirmed, {
+    ...legacy,
+    senderAuthentication: { status: "pass", method: "dmarc", authenticatedDomain: "example.org", source: "resend" },
+    updatedAt: confirmed.updatedAt,
+  });
+  assert.notEqual(confirmed.updatedAt, legacy.updatedAt);
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.deepEqual((await source.get()).data(), confirmed);
+  assert.equal(requests, 6);
 });
 
 test("gravação incerta de anexo segura claim, espera anexos paralelos e exige censo antes de retry", async (t) => {
@@ -209,7 +306,7 @@ test("gravação incerta de anexo segura claim, espera anexos paralelos e exige 
   const bucket = getStorage(adminApp).bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
   t.after(async () => { const [objects] = await bucket.getFiles({ prefix: `${base}/`, autoPaginate: false, maxResults: 20 }); await Promise.all(objects.map((object) => object.delete({ ignoreNotFound: true }))); const events = await message.collection("events").get(); await Promise.all(events.docs.map((entry) => entry.ref.delete())); await message.delete(); await claim.delete(); });
   const attachments = [0, 1].map((index) => ({ id: `file${index}`, filename: `anexo${index}.pdf`, content_type: "application/pdf", size: 12 }));
-  const input = { eventId: `event-${emailId}`, eventAt: "2026-11-03T00:00:00.000Z", emailId, apiKey: "synthetic", received: { from: "newsletter@example.com", to: ["financeiro@example.com"], subject: "Promoção da semana", text: "Oferta comercial", attachments } };
+  const input = { eventId: `event-${emailId}`, eventAt: "2026-11-03T00:00:00.000Z", emailId, apiKey: "synthetic", received: { id: emailId, from: "newsletter@example.com", to: ["financeiro@example.com"], subject: "Promoção da semana", text: "Oferta comercial", attachments } };
   const priorFetch = globalThis.fetch;
   globalThis.fetch = (url, options) => {
     const value = String(url);
