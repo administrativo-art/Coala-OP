@@ -1987,13 +1987,7 @@ export async function submitPaymentRequest(
     });
     return {
       pending: { ...current, ...patch, omitBeneficiaryDocumentOnRetry } as BankPaymentRequest & { omitBeneficiaryDocumentOnRetry: boolean },
-      prior: {
-        status: current.status,
-        lastError: current.lastError,
-        submissionStartedAt: current.submissionStartedAt,
-        submissionAttemptCount: current.submissionAttemptCount,
-        duplicateCheck: current.duplicateCheck,
-      },
+      prior: current,
     };
   });
   const { pending, prior } = reserved;
@@ -2351,7 +2345,7 @@ export async function submitPaymentRequest(
           ...(requireClearBoleto ? { duplicateCheck: prior.duplicateCheck ?? FieldValue.delete() } : {}),
           updatedAt: at,
         });
-        const restored = { ...pending, status: prior.status, updatedAt: at };
+        const restored = { ...prior, updatedAt: at };
         if (requireClearBoleto) enqueueExpenseBoletoInboxProjection(transaction, restored, at);
         transaction.create(requestRef.collection("events").doc(), {
           type: requireClearBoleto ? "MOBILE_BOLETO_BANK_CHECK_BLOCKED_BEFORE_SUBMISSION"
