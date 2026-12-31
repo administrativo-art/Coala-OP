@@ -66,11 +66,12 @@ test("a revisão de valor seleciona um único PDF da cobrança com a mesma evid�
   assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, storagePath: pdf.storagePath.replace("/workspace/", "/other/") }] }), null);
   assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, extractedHints: { ...pdf.extractedHints!, amountCents: 123 } }] }), null);
   const linkedPdf = { ...pdf, sourceType: "link" as const, sourceFingerprint: "e".repeat(64),
-    storagePath: "financial-inbox/workspace/charge/linked/boleto.pdf" };
+    storagePath: "financial-inbox/workspace/charge/linked/boleto.pdf", extractionStatus: "extracted" as const,
+    extractedHints: { ...pdf.extractedHints!, documentText: barcode, confidence: "high" as const } };
   const updatedPdf = { ...linkedPdf, sha256: "a".repeat(64),
     storagePath: "financial-inbox/workspace/charge/linked/boleto-v2.pdf" };
   assert.deepEqual(pepperAmountDocument({ ...message, attachments: [linkedPdf, updatedPdf] }), {
-    storagePath: linkedPdf.storagePath, sha256: linkedPdf.sha256, text: "", needsTextVerification: false,
+    storagePath: linkedPdf.storagePath, sha256: linkedPdf.sha256, text: barcode, needsTextVerification: false,
   });
   assert.equal(pepperAmountDocument({ ...message, attachments: [
     linkedPdf, { ...updatedPdf, extractedHints: { ...pdf.extractedHints!, dueDate: "2027-01-06" } },

@@ -74,24 +74,41 @@ test("versões do mesmo link exigem evidência individual e concordância financ
   const message = { id: "fixture", workspaceId: "coala", provider: "resend" } as const;
   const hints = {
     barcode, amountCents, dueDate, competence: "2026-12",
-    documentText: "Pagador 000.000.000-00",
+    documentText: "Pagador 000.000.000-00\n" + barcode,
     supplierTaxId: "11222333000181", supplierName: "Fornecedor Teste", serviceNumbers: [],
     customerAccount: null, contractNumber: null, serviceType: null, confidence: "high",
   } satisfies FinancialInboxDocumentHints;
   const first = {
     id: "v1", filename: "boleto.pdf", contentType: "application/pdf", size: 100, contentDisposition: null,
     storagePath: "financial-inbox/coala/fixture/linked/v1.pdf", sha256, archiveStatus: "stored",
-    sourceFingerprint: "d".repeat(64), sourceType: "link", extractedHints: hints,
+    sourceFingerprint: "d".repeat(64), sourceType: "link", extractionStatus: "extracted", extractedHints: hints,
   } satisfies FinancialInboxAttachment;
   const second = {
     ...first, id: "v2", storagePath: "financial-inbox/coala/fixture/linked/v2.pdf", sha256: "b".repeat(64),
   };
   assert.equal(assessLinkedBoletoVersions(message, [first, second]), "equivalent");
   assert.equal(assessLinkedBoletoVersions(message, [second, first]), "equivalent");
+  const energy = { ...first, extractedHints: { ...hints, serviceType: "energy" as const } };
+  assert.equal(assessLinkedBoletoVersions(message, [
+    energy, { ...second, extractedHints: { ...hints, serviceType: "other" } },
+  ]), "equivalent");
+  assert.equal(assessLinkedBoletoVersions(message, [
+    energy, { ...second, extractedHints: { ...hints, serviceType: "water" } },
+  ]), "ambiguous");
   assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, extractedHints: null }]), "needs_extraction");
   assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, sourceFingerprint: "e".repeat(64) }]), "ambiguous");
   assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, storagePath: "financial-inbox/other/fixture/linked/v2.pdf" }]), "ambiguous");
   assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, sha256: null }]), "ambiguous");
+  assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, storagePath: first.storagePath }]), "ambiguous");
+  assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, extractionStatus: "failed" }]), "needs_extraction");
+  assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, extractedHints: { ...hints, confidence: "low" } }]), "needs_extraction");
+  const ocrHints = { ...hints, documentText: "Pagador 000.000.000-00\nFornecedor 11.222.333/0001-81" };
+  const firstOcr = { ...first, extractionStatus: "ocr_extracted" as const, extractedHints: ocrHints };
+  const secondOcr = { ...second, extractionStatus: "ocr_extracted" as const, extractedHints: { ...ocrHints, supplierName: "Fornecedor Teste Ltda" } };
+  assert.equal(assessLinkedBoletoVersions(message, [firstOcr, secondOcr]), "equivalent");
+  assert.equal(assessLinkedBoletoVersions(message, [
+    firstOcr, { ...secondOcr, extractedHints: { ...ocrHints, documentText: "Pagador e beneficiário sem documento legível" } },
+  ]), "needs_extraction");
   for (const change of [
     { barcode: boletoFixture(dueDate, amountCents + 1), amountCents: amountCents + 1 },
     { barcode: "1".repeat(47) },

@@ -188,6 +188,7 @@ test("API E2E: anexa PDF, prepara uma ordem, preserva competência e bloqueia du
   const versionedHints = {
     ...classifyFinancialEmail({ subject: "Boleto" }).classification,
     barcode: boletoFixture(dueDate, 300000), dueDate, amountCents: 300000,
+    confidence: "high", documentText: boletoFixture(dueDate, 300000),
   };
   const compatiblePdf = Buffer.concat([pdf, Buffer.from("\\n% outra versao do mesmo link\\n")]);
   await Promise.all([
@@ -195,7 +196,7 @@ test("API E2E: anexa PDF, prepara uma ordem, preserva competência e bloqueia du
     bucket.file(versionedPath + "updated.pdf").save(compatiblePdf, { contentType: "application/pdf" }),
   ]);
   const originalVersion = { ...originalFile, sourceType: "link", sourceFingerprint: "c".repeat(64),
-    storagePath: versionedPath + "original.pdf", sha256, extractedHints: versionedHints };
+    storagePath: versionedPath + "original.pdf", sha256, extractionStatus: "extracted", extractedHints: versionedHints };
   const updatedVersion = { ...originalVersion, id: "updated", storagePath: versionedPath + "updated.pdf",
     sha256: createHash("sha256").update(compatiblePdf).digest("hex"), size: compatiblePdf.length };
   await versioned.update({ attachments: [updatedVersion, originalVersion] });
