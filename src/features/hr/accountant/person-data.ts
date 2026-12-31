@@ -23,8 +23,9 @@ function text(value: unknown) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+/** Nome corrigido só em maiúsculas também é correção; no CPF, a pontuação não conta. */
 function comparable(key: string, value: unknown) {
-  return key === 'employeeCpf' ? text(value).replace(/\D/g, '') : text(value).toLocaleLowerCase('pt-BR');
+  return key === 'employeeCpf' ? text(value).replace(/\D/g, '') : text(value);
 }
 
 const ANSWER_COPIES = [...Object.entries(PERSON_FORM_FIELDS), ['educationLevel', 'educationLevel']];

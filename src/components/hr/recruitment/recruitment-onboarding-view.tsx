@@ -2215,10 +2215,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
 
   useEffect(() => {
     setAccountantEmail(selectedProcess?.accountantWorkflow?.email?.recipient ?? selectedProcess?.accountantWorkflow?.suggestedRecipientEmail ?? '');
-    const monthlySalary = selectedProcess?.monthlySalary ?? selectedProcess?.accountantWorkflow?.formData?.monthlySalary;
-    setAccountantSalaryDraft(typeof monthlySalary === 'number' && monthlySalary > 0 ? formatBrlCurrency(monthlySalary) : '');
-    setAccountantFormTextDraft(accountantFormTextDraftFrom(selectedProcess, roles, jobFunctions));
-    setAccountantFormEditing(false);
     const selectableDocumentIds = new Set(applicableOnboardingDocuments(
       selectedProcess?.documents ?? [],
       selectedProcess?.publicFormAnswers,
@@ -2227,6 +2223,18 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
       (selectedProcess?.accountantWorkflow?.selectedDocumentIds ?? []).filter(documentId => selectableDocumentIds.has(documentId)),
     );
   }, [jobFunctions, roles, selectedProcess]);
+
+  const accountantDraftProcessRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const sameProcess = accountantDraftProcessRef.current === selectedProcess?.id;
+    accountantDraftProcessRef.current = selectedProcess?.id;
+    // Uma recarga dos dados no mesmo processo não apaga a correção que o RH está digitando.
+    if (sameProcess && accountantFormEditing) return;
+    if (!sameProcess) setAccountantFormEditing(false);
+    const monthlySalary = selectedProcess?.monthlySalary ?? selectedProcess?.accountantWorkflow?.formData?.monthlySalary;
+    setAccountantSalaryDraft(typeof monthlySalary === 'number' && monthlySalary > 0 ? formatBrlCurrency(monthlySalary) : '');
+    setAccountantFormTextDraft(accountantFormTextDraftFrom(selectedProcess, roles, jobFunctions));
+  }, [accountantFormEditing, jobFunctions, roles, selectedProcess]);
 
   useEffect(() => {
     if (selectedProcess?.currentStage === 'document_review' && phaseId === 'documents') {

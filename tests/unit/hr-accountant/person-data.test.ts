@@ -52,6 +52,12 @@ test('valor que só o formulário tinha passa a ser o do cadastro', () => {
   assert.deepEqual(keep.cadastroFields, ['fullName']);
 });
 
+test('corrigir só maiúsculas e minúsculas é correção, e a grafia do RH não é descartada', () => {
+  const result = plan(planAccountantPersonCorrection(process(), { employeeName: 'PESSOA Sintética' }));
+  assert.deepEqual(result.update.publicFormAnswers, { fullName: 'PESSOA Sintética' });
+  assert.deepEqual(releaseCopiedAnswers({ employeeName: 'PESSOA Sintética' }, answers), { employeeName: 'PESSOA Sintética' });
+});
+
 test('CPF inválido, nome longo e estado civil fora da lista são recusados', () => {
   refused(planAccountantPersonCorrection(process(), { employeeCpf: '111.111.111-11' }), 400);
   refused(planAccountantPersonCorrection(process(), { employeeName: 'a'.repeat(121) }), 400);
@@ -83,7 +89,7 @@ test('sem formulário da pessoa, a correção fica só no documento', () => {
 
 test('cópias das respostas são soltas; o que o RH escreveu diferente fica', () => {
   assert.deepEqual(
-    releaseCopiedAnswers({ employeeName: 'pessoa sintética', employeeCpf: '111.444.777-35', maritalStatus: 'Casado(a)', jobFunction: 'Atendente' }, answers),
+    releaseCopiedAnswers({ employeeName: ' Pessoa Sintética ', employeeCpf: '111.444.777-35', maritalStatus: 'Casado(a)', jobFunction: 'Atendente' }, answers),
     { employeeName: null, employeeCpf: null, maritalStatus: 'Casado(a)', jobFunction: 'Atendente' },
   );
 });
