@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperExpenseMatches, pepperRulesSchema, type PepperRule } from "../../src/features/financial/inbox/pepper-policy";
+import { pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperExpenseMatches, pepperRuleFingerprint, pepperRulesSchema, type PepperRule } from "../../src/features/financial/inbox/pepper-policy";
+import { paymentBarcodeHash } from "../../src/features/financial/inbox/document-identity";
 import type { FinancialInboxMessage } from "../../src/features/financial/inbox/types";
 
 const barcode = "10491158171700010004400014406375415900000146798";
@@ -34,6 +35,18 @@ test("a cobrança vinculada exige regra e cruza o boleto arquivado com o valor e
   const anotherUnit = { ...rule, id: "another", unitId: "another-unit" };
   assert.equal(pepperCase(linked, today, [rule, anotherUnit])?.rule, null);
   assert.equal(pepperCase({ ...linked, unitId: "unit" }, today, [rule, anotherUnit])?.rule?.id, rule.id);
+  const checkpointAt = "2026-12-30T08:00:00.000Z";
+  const checkpointed: FinancialInboxMessage = { ...linked, updatedAt: checkpointAt, pepperLinkedCheckpoint: {
+    action: "link_expense",
+    ruleFingerprint: pepperRuleFingerprint(rule),
+    expenseId: "expense",
+    linkedAt: checkpointAt,
+    sourceUpdatedAt: checkpointAt,
+    barcodeHash: paymentBarcodeHash(barcode)!,
+    confirmedSteps: ["expense_linked"],
+  } };
+  assert.equal(pepperCase(checkpointed, today, [rule])?.rule?.id, rule.id);
+  assert.equal(pepperCase(checkpointed, today, [rule, anotherUnit])?.rule, null);
 });
 
 test("a regra recusa duplicidade e rateio que não soma 100%", () => {

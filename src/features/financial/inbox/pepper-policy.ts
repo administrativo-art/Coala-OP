@@ -184,9 +184,9 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
     && item.operations.includes(checkpoint?.action ?? action)
     && (item.customerAccount !== null || provisionedAmountCents !== undefined)
     && (provisionedAmountCents === undefined || (item.amountReview
-      && Math.abs(amountCents - provisionedAmountCents) <= item.amountReview.maxDifferenceCents))
-    && (!checkpoint || checkpoint.ruleFingerprint === pepperRuleFingerprint(item))) : [];
-  const rule = matchingRules.length === 1 ? matchingRules[0]! : null;
+      && Math.abs(amountCents - provisionedAmountCents) <= item.amountReview.maxDifferenceCents))) : [];
+  const uniqueRule = matchingRules.length === 1 ? matchingRules[0] : null;
+  const rule = uniqueRule && (!checkpoint || checkpoint.ruleFingerprint === pepperRuleFingerprint(uniqueRule)) ? uniqueRule : null;
   return { action, targetId, installmentNumber, barcode, amountCents, dueDate, competence, rule, checkpoint, provisionedAmountCents };
 }
 
