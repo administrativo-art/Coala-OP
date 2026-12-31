@@ -336,6 +336,12 @@ test('validação da escala usa apenas o gozo aprovado do participante para disp
   assert.equal(mixed.people[monthlyUser].restSummary.distribution, 'monthly_collective');
   assert.equal(mixed.issues.filter((issue) => issue.userId === ids.alice && issue.blocking).length, 0);
 
+  await dbAdmin.collection('dp_journeys').doc(ids.functionJourney).update({ validFrom: '2027-01-16' });
+  const transition = await validate();
+  assert.deepEqual(transition.issues.filter((issue) => issue.userId === monthlyUser && issue.blocking).map((issue) => issue.code),
+    ['JOURNEY_MANUAL_REVIEW']);
+  assert.equal(transition.issues.filter((issue) => issue.userId === ids.alice && issue.blocking).length, 0);
+
   await pending.update({ status: 'CANCELLED' });
   const cancelled = await validate();
   assert.equal(cancelled.issues.filter((issue) => issue.userId === ids.alice && issue.blocking).length, 8);

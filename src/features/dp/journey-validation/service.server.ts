@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { addDays, eachDayOfInterval, endOfWeek, format, parseISO } from 'date-fns';
+import { addDays, endOfWeek, format, parseISO } from 'date-fns';
 import type { DocumentSnapshot, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 
 import type { ServerUserContext } from '@/lib/auth-server';
@@ -14,6 +14,7 @@ import type { DPJourney } from '@/types';
 import { getSchedule } from '../schedules/read-service.server';
 import { readOfficialPersonMonth, readOfficialScheduleShifts } from '../schedules/official-revision.server';
 import {
+  resolveScheduleRestMonth,
   validateDPJourneySchedule,
   type DPJourneyValidationPerson,
   type DPJourneyValidationResult,
@@ -322,17 +323,13 @@ export async function validateScheduleJourneys(params: {
   });
 
   const journeys = await loadJourneyCandidates();
-  const firstDay = parseISO(periodStart);
-  const lastDay = parseISO(periodEnd);
-  const monthDates = eachDayOfInterval({ start: firstDay, end: lastDay }).map((day) => format(day, 'yyyy-MM-dd'));
   const weeklyParticipants = participantIds.filter((userId) => {
     const target = people[userId];
-    return target && monthDates.some((date) => {
-      const result = resolveDPJourney({ journeys, target, date });
-      return result.status === 'resolved' && result.journey.weeklyRest?.distribution === 'weekly';
-    });
+    if (!target) return false;
+    const restMonth = resolveScheduleRestMonth(periodStart, periodEnd, (date) => resolveDPJourney({ journeys, target, date }));
+    return restMonth.status === 'configured' && restMonth.distribution === 'weekly';
   });
-  const vacationThrough = format(endOfWeek(lastDay, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const vacationThrough = format(endOfWeek(parseISO(periodEnd), { weekStartsOn: 1 }), 'yyyy-MM-dd');
   const approvedVacations = await loadApprovedVacations(weeklyParticipants, historyFrom, vacationThrough);
   const shifts = [...historyShifts.values()].concat(currentShifts);
   const shiftDefinitionIds = [...new Set(shifts.flatMap((shift) => shift.shiftDefinitionId ? [shift.shiftDefinitionId] : []))];

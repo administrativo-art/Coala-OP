@@ -123,6 +123,35 @@ function journeySummary(journey: DPJourney, resolvedBy: DPJourneyResolvedBy) {
   };
 }
 
+export function resolveScheduleRestMonth(
+  periodStart: string,
+  periodEnd: string,
+  resolveAt: (date: string) => ReturnType<typeof resolveDPJourney>,
+) {
+  const firstDay = parseISO(periodStart);
+  const days = differenceInCalendarDays(parseISO(periodEnd), firstDay) + 1;
+  const resolved = Array.from({ length: days }, (_, index) => {
+    const date = format(addDays(firstDay, index), 'yyyy-MM-dd');
+    return { date, result: resolveAt(date) };
+  });
+  const firstConfigured = resolved.find(({ result }) => result.status === 'resolved' && result.journey.weeklyRest?.distribution)?.result;
+  if (firstConfigured?.status !== 'resolved' || !firstConfigured.journey.weeklyRest?.distribution) {
+    return { status: 'unconfigured' } as const;
+  }
+  const distribution = firstConfigured.journey.weeklyRest.distribution;
+  const invalid = resolved.find(({ result }) => result.status !== 'resolved' || validationMode(result.journey) === 'manual_review');
+  if (invalid || resolved.some(({ result }) => result.status === 'resolved' && result.journey.weeklyRest?.distribution !== distribution)) {
+    return { status: 'manual_review', date: invalid?.date } as const;
+  }
+  return {
+    status: 'configured',
+    distribution,
+    journey: firstConfigured.journey,
+    resolvedBy: firstConfigured.resolvedBy,
+    hasSundayCadence: resolved.some(({ result }) => result.status === 'resolved' && result.journey.weeklyRest?.sundayCadenceWeeks),
+  } as const;
+}
+
 export function validateDPJourneySchedule(params: {
   journeys: DPJourney[];
   people: Record<string, DPJourneyValidationPerson>;
@@ -273,21 +302,15 @@ export function validateDPJourneySchedule(params: {
 
     if (person) {
       const daysInMonth = differenceInCalendarDays(parseISO(params.periodEnd), parseISO(params.periodStart)) + 1;
-      const monthDates = Array.from({ length: daysInMonth }, (_, index) => format(addDays(parseISO(params.periodStart), index), 'yyyy-MM-dd'));
       const resolveAt = (date: string) => resolveDPJourney({ journeys: params.journeys, target: person, date });
-      const resolvedMonth = monthDates.map((date) => ({ date, result: resolveAt(date) }));
-      const configured = resolvedMonth.filter(({ result }) => result.status === 'resolved' && result.journey.weeklyRest?.distribution);
-      if (configured.length) {
-        const invalid = resolvedMonth.find(({ result }) => result.status !== 'resolved' || validationMode(result.journey) === 'manual_review');
-        const modes = new Set(resolvedMonth.map(({ result }) => result.status === 'resolved' ? result.journey.weeklyRest?.distribution : undefined));
-        if (invalid || modes.size !== 1) {
-          issues.push({ code: 'JOURNEY_MANUAL_REVIEW', userId, date: invalid?.date, blocking: true,
+      const restMonth = resolveScheduleRestMonth(params.periodStart, params.periodEnd, resolveAt);
+      if (restMonth.status !== 'unconfigured') {
+        if (restMonth.status === 'manual_review') {
+          issues.push({ code: 'JOURNEY_MANUAL_REVIEW', userId, date: restMonth.date, blocking: true,
             message: `${person.name ?? 'Colaborador'}: a competência tem jornadas sem resolução ou com regras de repouso diferentes; confira a troca de vigência antes de publicar.` });
         } else {
-          const distribution = configured[0].result.status === 'resolved' ? configured[0].result.journey.weeklyRest!.distribution! : 'weekly';
-          const journey = configured[0].result.status === 'resolved' ? configured[0].result.journey : undefined;
-          if (!journey) throw new Error('Jornada resolvida ausente.');
-          primaryJourney ??= journeySummary(journey, configured[0].result.status === 'resolved' ? configured[0].result.resolvedBy : 'company');
+          const { distribution, journey, resolvedBy, hasSundayCadence } = restMonth;
+          primaryJourney ??= journeySummary(journey, resolvedBy);
           const countsAsRest = (date: string) => dayOffDates.has(date) && !workedDates.has(date)
             && (distribution !== 'weekly' || !isOnVacation(date));
           const weeks: NonNullable<typeof restSummary>['weeks'] = [];
@@ -370,7 +393,7 @@ export function validateDPJourneySchedule(params: {
                 ? `${person.name ?? 'Colaborador'}: restam apenas ${monthAvailable} dias livres para ${monthRequired - monthGranted} repousos pendentes.`
                 : `${person.name ?? 'Colaborador'}: os ${monthAvailable} dias livres restantes precisam ser repousos.` });
           }
-          if (resolvedMonth.some(({ result }) => result.status === 'resolved' && result.journey.weeklyRest?.sundayCadenceWeeks)) {
+          if (hasSundayCadence) {
             let consecutiveSundays = 0;
             for (let cursor = parseISO(params.historyFrom); format(cursor, 'yyyy-MM-dd') <= params.periodEnd; cursor = addDays(cursor, 1)) {
               if (cursor.getDay() !== 0) continue;
