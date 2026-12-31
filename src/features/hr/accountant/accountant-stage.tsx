@@ -17,6 +17,8 @@ export type AccountantStageField = {
   draft: string;
   input: "text" | "date" | "select" | "textarea";
   options?: readonly string[];
+  /** Aviso mostrado enquanto o campo é corrigido. */
+  hint?: string;
   editable: boolean;
   onChange: (value: string) => void;
   onBlur?: () => void;
@@ -291,6 +293,7 @@ export function AccountantStage(props: Props) {
             )}
           </label>
           <p className="mt-1 text-[11px] font-semibold text-slate-600">Salvar gera uma versão nova do formulário, que precisa ser validada.</p>
+          {field.hint ? <p className="mt-1 text-[11px] font-bold text-amber-800">{field.hint}</p> : null}
           <div className="mt-2 flex justify-end gap-2">
             <button type="button" className={GHOST} disabled={!!busy} onClick={closeField}>Cancelar</button>
             <button type="button" className={PRIMARY} disabled={!!busy || !field.draft.trim() || !props.canSaveFields} onClick={props.onSaveFields}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}Salvar correção</button>

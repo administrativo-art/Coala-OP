@@ -14,6 +14,7 @@ import {
   FAMILY_SALARY_LIMIT_2026,
   FAMILY_SALARY_QUOTA_2026,
 } from '@/features/hr/accountant/dependent-analysis';
+import { releaseCopiedAnswers } from '@/features/hr/accountant/person-data';
 import { missingAccountantPrerequisites } from '@/features/hr/accountant/workflow';
 import {
   resolveConfiguredMonthlySalary,
@@ -161,7 +162,7 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
       currentStage: 'accountant',
       ...(onboarding.currentStage === 'accountant' ? {} : { currentStageStartedAt: now }),
       status: 'accountant_pending',
-      accountantWorkflow: { ...previousWorkflow, status: 'form_generated', latestFormId: generatedId, latestFormHashSha256: hashSha256, latestFormGeneratedAt: now, latestFormRequiresRegeneration: false, latestFormStaleReasons: [], latestFormInvalidatedAt: null, formValidation: null, formData: { ...previousFormData, ...reviewedFormData, monthlySalary }, updatedAt: now }, updatedAt: now,
+      accountantWorkflow: { ...previousWorkflow, status: 'form_generated', latestFormId: generatedId, latestFormHashSha256: hashSha256, latestFormGeneratedAt: now, latestFormRequiresRegeneration: false, latestFormStaleReasons: [], latestFormInvalidatedAt: null, formValidation: null, formData: releaseCopiedAnswers({ ...previousFormData, ...reviewedFormData, monthlySalary }, answers), updatedAt: now }, updatedAt: now,
     }, { merge: true });
     tx.set(processRef.collection('accountantEvents').doc(randomUUID()), { type: 'ACCOUNTANT_FORM_GENERATED', at: now, actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, documentId: generatedId, hashSha256 });
   });
