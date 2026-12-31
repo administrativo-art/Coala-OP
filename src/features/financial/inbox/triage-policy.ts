@@ -6,6 +6,7 @@ export type FinancialInboxSenderAuthentication = {
   status: "pass" | "fail" | "unknown";
   method: "dmarc" | null;
   authenticatedDomain: string | null;
+  source?: "resend";
 };
 export type FinancialInboxTriage = {
   kind: "noise" | "candidate" | "review";
@@ -38,33 +39,27 @@ export function hasSupportedInboxDocument(attachments: FinancialInboxAttachment[
 }
 
 export function financialInboxSenderAuthentication(
-  headers: Record<string, string> | null | undefined,
+  providerDmarc: unknown,
   senderDomain: string | null,
 ): FinancialInboxSenderAuthentication {
-  const authenticationHeaders = Object.entries(headers ?? {})
-    .filter(([name]) => name.toLowerCase() === "authentication-results")
-    .map(([, value]) => value);
-  if (authenticationHeaders.length === 0 || !senderDomain) {
-    return { status: "unknown", method: null, authenticatedDomain: null };
+  // Resend evaluates the From domain at receipt. MIME headers are part of the message.
+  const domain = senderDomain?.toLowerCase() ?? null;
+  if (providerDmarc === "pass" && domain) {
+    return { status: "pass", method: "dmarc", authenticatedDomain: domain, source: "resend" };
   }
-  if (authenticationHeaders.length !== 1) {
-    return { status: "fail", method: "dmarc", authenticatedDomain: null };
+  if (providerDmarc === "fail") {
+    return { status: "fail", method: "dmarc", authenticatedDomain: null, source: "resend" };
   }
-  const authenticationResults = authenticationHeaders[0] ?? "";
-  const dmarcEvaluations = authenticationResults.split(";").filter((segment) => /\bdmarc=/i.test(segment));
-  if (dmarcEvaluations.length !== 1 || (dmarcEvaluations[0]?.match(/\bdmarc=/gi)?.length ?? 0) !== 1) {
-    return { status: "fail", method: "dmarc", authenticatedDomain: null };
-  }
-  const evaluation = dmarcEvaluations[0] ?? "";
-  const headerFromMatches = [...evaluation.matchAll(/\bheader\.from=([^\s,;]+)/gi)];
-  if (headerFromMatches.length !== 1) {
-    return { status: "fail", method: "dmarc", authenticatedDomain: null };
-  }
-  const headerFrom = headerFromMatches[0]?.[1]?.replace(/[<>]/g, "").toLowerCase() ?? null;
-  if (/\bdmarc=pass\b/i.test(evaluation) && headerFrom === senderDomain.toLowerCase()) {
-    return { status: "pass", method: "dmarc", authenticatedDomain: headerFrom };
-  }
-  return { status: "fail", method: "dmarc", authenticatedDomain: headerFrom };
+  return { status: "unknown", method: null, authenticatedDomain: null, source: "resend" };
+}
+
+export function hasVerifiedInboxSender(
+  message: Pick<import("./types").FinancialInboxMessage, "provider" | "senderDomain" | "senderAuthentication">,
+) {
+  const result = message.senderAuthentication;
+  return message.provider === "resend" && result?.source === "resend" && result.status === "pass"
+    && result.method === "dmarc" && Boolean(message.senderDomain)
+    && result.authenticatedDomain === message.senderDomain?.toLowerCase();
 }
 
 export function shouldAttemptFinancialInboxDocumentAi(params: {

@@ -107,13 +107,18 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
   });
 
   async function authorize(transaction: FirebaseFirestore.Transaction) {
-    const [lease, settings] = await transaction.getAll(record, settingsRef());
+    const messageRef = financialDbAdmin.collection("financialInboxMessages").doc(message.id);
+    const [lease, settings, source] = await transaction.getAll(record, settingsRef(), messageRef);
+    const approved = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     if (lease.get("lease") !== lock || Number(lease.get("leaseUntil") ?? 0) <= Date.now()
       || lease.get("ruleFingerprint") !== fingerprint
-      || settings.get("pepperExecutionEnabled") !== true
-      || !pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []).some(item => pepperRuleFingerprint(item) === fingerprint)) {
+      || settings.get("pepperExecutionEnabled") !== true) {
       throw new Error("PEPPER_EXECUTION_DISABLED");
     }
+    if (!source.exists || source.get("workspaceId") !== WORKSPACE_ID) throw new Error("PEPPER_CASE_CHANGED");
+    const current = { ...source.data(), id: source.id } as FinancialInboxMessage;
+    const currentRule = pepperCase(current, today, approved)?.rule;
+    if (!currentRule || pepperRuleFingerprint(currentRule) !== fingerprint) throw new Error("PEPPER_CASE_CHANGED");
   }
 
   const confirmedSteps: string[] = [...(candidate.checkpoint?.confirmedSteps ?? [])];
