@@ -1,11 +1,13 @@
 import "server-only";
 import { Timestamp } from "firebase-admin/firestore";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
+import { WORKSPACE_ID } from "@/lib/workspace";
 import { financialDateKey, isValidFinancialDateIso } from "../lib/financial-dates";
 import { isFinancialResourceId } from "../lib/expense-action-scope.server";
 import { calculateFinancialObligationSummary } from "../obligations/calculations";
 import { supplierNamesAreCompatible } from "./confirmed-document";
 import { forecastAllocationsMatchConfirmedAmount } from "./account-allocation-confirmation";
+import type { PepperDocumentBreakdown } from "./pepper-document-components";
 import { PEPPER_ACTOR, pepperEvidenceText, pepperExpenseMatches, type PepperCase, type PepperRule } from "./pepper-policy";
 import type { PepperAmountAnswer } from "./pepper-review-contract";
 
@@ -18,6 +20,8 @@ export type PepperAmountReview = {
   billedCents: number; dueDate: string; fixedLabel: string; variableLabel: string;
   forecastDescription: string;
   current: ForecastPreview; future: ForecastPreview[];
+  additional?: { label: string; cents: number }[];
+  documentBreakdown?: PepperDocumentBreakdown;
 };
 
 function amountRule(rule: PepperRule): AmountRule {
@@ -52,10 +56,20 @@ function forecastEntry(doc: FirebaseFirestore.DocumentSnapshot, workspaceId: str
   const parts = expense.accountAllocations as Part[];
   const fixed = parts.find(row => row.accountPlanId === rule.amountReview.fixedAccountPlanId);
   const variable = parts.find(row => row.accountPlanId === rule.amountReview.variableAccountPlanId);
-  if (parts.length !== 2 || !fixed || !variable) throw invalid();
+  const additional = rule.amountReview.documentComponents?.additional ?? [];
+  const separated = additional.flatMap(item => {
+    const part = parts.find(row => row.accountPlanId === item.accountPlanId);
+    if (!part) return [];
+    if (Math.round(part.amount * 100) !== item.cents) throw invalid();
+    return [item];
+  });
+  if (parts.length !== 2 + separated.length || !fixed || !variable) throw invalid();
+  const embeddedCents = additional.filter(item => !separated.includes(item)).reduce((sum, item) => sum + item.cents, 0);
+  const fixedCents = Math.round(fixed.amount * 100) - embeddedCents;
+  if (fixedCents <= 0) throw invalid();
   return { expense, fixed, variable, dueDate, cents, preview: {
     id: doc.id, stamp: `${doc.updateTime.seconds}.${doc.updateTime.nanoseconds}`, obligationStamp: null, competence,
-    fixedCents: Math.round(fixed.amount * 100), variableCents: Math.round(variable.amount * 100),
+    fixedCents, variableCents: Math.round(variable.amount * 100),
   } };
 }
 
@@ -101,6 +115,18 @@ export async function readPepperAmountForecasts(transaction: FirebaseFirestore.T
   candidate: PepperCase, approved: PepperRule, supplierName: string, today: string) {
   const rule = amountRule(approved);
   if (!candidate.targetId || candidate.provisionedAmountCents === undefined) throw invalid();
+  if (rule.amountReview.documentComponents) {
+    const ids = [rule.amountReview.fixedAccountPlanId, rule.amountReview.variableAccountPlanId,
+      ...rule.amountReview.documentComponents.additional.map(item => item.accountPlanId)];
+    const accounts = financialDbAdmin.collection("accounts");
+    const [rows, children] = await Promise.all([
+      transaction.getAll(...ids.map(id => accounts.doc(id))),
+      Promise.all(ids.map(id => transaction.get(accounts.where("parentId", "==", id).limit(1)))),
+    ]);
+    if (rows.some(row => !row.exists || (row.get("workspaceId") ?? WORKSPACE_ID) !== workspaceId || row.get("active") === false
+      || row.get("status") === "inactive" || row.get("is_dre_account") === false || row.get("isGroup") === true || !row.get("name"))
+      || children.some(result => !result.empty)) throw invalid();
+  }
   const documents = await transaction.get(financialDbAdmin.collection("expenses")
     .where("workspaceId", "==", workspaceId).where("provisionSeriesKey", "==", rule.amountReview.seriesKey).limit(seriesLimit + 1));
   const target = documents.docs.find(doc => doc.id === candidate.targetId);
@@ -144,6 +170,9 @@ export async function readPepperAmountForecasts(transaction: FirebaseFirestore.T
     forecastDescription: String(current.expense.description ?? rule.description).trim().slice(0, 180) || rule.description,
     fixedLabel: current.fixed.accountPlanName || "Componente fixo",
     variableLabel: current.variable.accountPlanName || "Componente variável",
+    ...(rule.amountReview.documentComponents ? {
+      additional: rule.amountReview.documentComponents.additional.map(({ label, cents }) => ({ label, cents })),
+    } : {}),
     current: { ...current.preview, obligationStamp: currentObligation.stamp }, future: future.map(entry => entry.preview),
   };
   return { preview, future };
@@ -158,7 +187,13 @@ export function samePepperAmountPreview(expected: PepperAmountReview, current: P
 }
 
 export function validPepperAmountAnswer(preview: PepperAmountReview, answer: PepperAmountAnswer, rule: PepperRule) {
-  if (answer.fixedCents + answer.variableCents !== preview.billedCents || !rule.amountReview
+  if (!rule.amountReview) return false;
+  const components = rule.amountReview.documentComponents;
+  const additionalCents = components?.additional.reduce((sum, item) => sum + item.cents, 0) ?? 0;
+  if (components && (answer.documentComponentsConfirmed !== true
+    || answer.fixedCents !== preview.documentBreakdown?.lines[0]?.cents
+    || answer.variableCents !== preview.documentBreakdown?.lines[1]?.cents)) return false;
+  if (answer.fixedCents + answer.variableCents + additionalCents !== preview.billedCents
     || rule.customerAccount === null && answer.identityEvidence !== rule.amountReview.identityAnchor?.kind
     || Math.abs(answer.fixedCents - preview.current.fixedCents) > rule.amountReview.maxDifferenceCents
     || Math.abs(answer.variableCents - preview.current.variableCents) > rule.amountReview.maxDifferenceCents) return false;

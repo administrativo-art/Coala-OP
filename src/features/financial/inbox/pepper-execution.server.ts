@@ -17,6 +17,7 @@ import { applyPepperFutureAmounts, readPepperAmountForecasts, samePepperAmountPr
 import { getFinancialInboxMessage } from "./repository.server";
 import type { FinancialInboxMessage } from "./types";
 import { linkInboxChargeToExistingExpense, linkSuggestedInboxCharge } from "./workflow.server";
+import { hasPepperDocumentFpp, samePepperDocumentBreakdown } from "./pepper-document-components";
 
 const digits = (value: unknown) => typeof value === "string" ? value.replace(/\D/g, "") : "";
 const stateRef = (id: string) => financialDbAdmin.collection("financialSystemState").doc(`pepper-inbox_${id}`);
@@ -93,13 +94,19 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
     if (candidate.provisionedAmountCents !== undefined) {
       const answer = pepperAmountAnswerSchema.parse(review.get("amountAnswer"));
       const preview = review.get("amount") as PepperAmountReview | undefined;
+      const components = approvedRule.amountReview?.documentComponents;
+      const document = pepperAmountDocument(message);
       if (!approvedRule.amountReview || review.get("pendingField") !== "amount" || !preview
-        || !review.get("documentSha256") || pepperAmountDocument(message)?.sha256 !== review.get("documentSha256")
+        || !document || !review.get("documentSha256") || document.sha256 !== review.get("documentSha256")
         || answer.version !== review.get("version") || preview.billedCents !== candidate.amountCents
+        || (components ? !samePepperDocumentBreakdown(document.text, candidate.amountCents, components,
+          preview.documentBreakdown, document.equivalentTexts)
+          : approvedRule.inboxApproval && hasPepperDocumentFpp(document.text, document.equivalentTexts))
         || !validPepperAmountAnswer(preview, answer, approvedRule)) throw new Error("PEPPER_AMOUNT_CONFIRMATION_REQUIRED");
       amountReview = { preview, answer, allocations: [
         { accountPlanId: approvedRule.amountReview.fixedAccountPlanId, amountCents: answer.fixedCents },
         { accountPlanId: approvedRule.amountReview.variableAccountPlanId, amountCents: answer.variableCents },
+        ...(components?.additional.map(item => ({ accountPlanId: item.accountPlanId, amountCents: item.cents })) ?? []),
       ] };
     }
     transaction.set(record, { lease: lock, leaseUntil: Date.now() + 180_000, ruleId: approvedRule.id, ruleFingerprint: fingerprint }, { merge: true });

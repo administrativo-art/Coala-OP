@@ -9,17 +9,19 @@ import { notifyPepperReview } from "./pepper-notification.server";
 import { pepperAmountIdentityMatches, pepperCase, pepperRuleFingerprint, pepperRulesSchema } from "./pepper-policy";
 import { openPepperAmountReview, verifiedAmountDocument } from "./pepper-review.server";
 import type { FinancialInboxMessage } from "./types";
+import { analyzePepperDocument } from "./pepper-document-analysis.server";
+import { hasPepperDocumentFpp, samePepperDocumentBreakdown } from "./pepper-document-components";
 
 const conflict = (code: string, safeMessage: string) => new AppError({ code, kind: "CONFLICT", safeMessage });
 
 export async function approvePepperAmountReview(workspaceId: string, actorId: string, messageId: string,
-  expected: { provisionId: string; documentSha256: string }, input: Record<string, unknown>) {
+  expected: { provisionId: string; documentSha256: string; replaceOpenReviewVersion?: number }, input: Record<string, unknown>) {
   const today = financialDateKey(new Date());
   if (workspaceId !== WORKSPACE_ID || !today) throw conflict("PEPPER_APPROVAL_SCOPE_INVALID", "A cobrança está fora do escopo da rotina.");
 
   const parsed = pepperRulesSchema.safeParse([{
     ...input, id: `charge-${messageId}`, approvedBy: actorId,
-    inboxApproval: { messageId, ...expected },
+    inboxApproval: { messageId, provisionId: expected.provisionId, documentSha256: expected.documentSha256 },
   }]);
   if (!parsed.success) throw conflict("PEPPER_APPROVAL_RULE_INVALID", "Confira a regra e os dados da cobrança.");
   const [rule] = parsed.data;
@@ -41,8 +43,20 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
   await assertPepperEntities(rule).catch(() => {
     throw conflict("PEPPER_APPROVAL_ENTITIES_INVALID", "Confira o cadastro do favorecido e da entidade pagadora.");
   });
+  const components = rule.amountReview?.documentComponents;
+  if (!components && hasPepperDocumentFpp(document.text, document.equivalentTexts)) {
+    throw conflict("PEPPER_APPROVAL_COMPONENTS_REQUIRED", "Separe a taxa FPP como rubrica do demonstrativo antes de liberar a revisão.");
+  }
+  const analysis = components && !document.needsTextVerification
+    ? await analyzePepperDocument({ workspaceId, text: document.text, competence: candidate.competence,
+      total: candidate.amountCents, rule }).catch(() => null)
+    : null;
+  if (components && (!analysis || !samePepperDocumentBreakdown(document.text, candidate.amountCents,
+    components, analysis, document.equivalentTexts))) {
+    throw conflict("PEPPER_APPROVAL_DOCUMENT_ANALYSIS", "O Astra não confirmou todas as rubricas do demonstrativo. Revise o PDF e a regra antes de continuar.");
+  }
   await financialDbAdmin.runTransaction(async transaction => {
-    const [current, settings] = await transaction.getAll(sourceRef, settingsRef);
+    const [current, settings, review] = await transaction.getAll(sourceRef, settingsRef, settingsRef.collection("pepperReviews").doc(messageId));
     const approvalDate = financialDateKey(new Date());
     if (!approvalDate || approvalDate < rule.validFrom || approvalDate > rule.validUntil
       || current.get("workspaceId") !== workspaceId || current.get("updatedAt") !== message.updatedAt
@@ -53,7 +67,13 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
     const rules = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     const existing = rules.find(item => item.inboxApproval?.messageId === messageId);
     if (existing && existing.validUntil >= approvalDate && pepperRuleFingerprint(existing) !== fingerprint) {
-      throw conflict("PEPPER_APPROVAL_ALREADY_EXISTS", "A cobrança já tem uma regra individual aprovada.");
+      const previous = rule.amountReview && { ...rule, amountReview: { ...rule.amountReview, documentComponents: undefined } };
+      if (!components || !previous || existing.amountReview?.documentComponents
+        || pepperRuleFingerprint(existing) !== pepperRuleFingerprint(previous)
+        || expected.replaceOpenReviewVersion === undefined || review.get("version") !== expected.replaceOpenReviewVersion
+        || review.get("status") !== "open" || review.get("ruleFingerprint") !== pepperRuleFingerprint(existing)) {
+        throw conflict("PEPPER_APPROVAL_ALREADY_EXISTS", "A cobrança já tem uma regra individual aprovada.");
+      }
     }
     await readPepperAmountForecasts(transaction, workspaceId, candidate, rule, message.classification.supplierName!, approvalDate)
       .catch(() => { throw conflict("PEPPER_APPROVAL_FORECAST_CHANGED", "A provisão e suas parcelas contábeis precisam de conferência."); });
@@ -68,10 +88,11 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
       provisionId: expected.provisionId, documentSha256: expected.documentSha256, ruleFingerprint: fingerprint,
       previousRuleFingerprint: existing ? pepperRuleFingerprint(existing) : null,
       expiredRuleFingerprints: expired.map(pepperRuleFingerprint),
+      ...(analysis ? { documentaryModel: analysis.model } : {}),
     });
   });
 
-  const review = await openPepperAmountReview(message, candidate, today).catch(() => null);
+  const review = await openPepperAmountReview(message, candidate, today, analysis ?? undefined).catch(() => null);
   if (review?.status === "open") await notifyPepperReview(workspaceId, review).catch(() => undefined);
-  return { status: review?.status ?? "pending", id: messageId };
+  return { status: review?.status ?? "pending", id: messageId, ...(analysis ? { documentaryModel: analysis.model } : {}) };
 }

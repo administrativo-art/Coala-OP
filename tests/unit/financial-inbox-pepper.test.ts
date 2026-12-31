@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperExpenseMatches, pepperRuleFingerprint, pepperRulesSchema, type PepperRule } from "../../src/features/financial/inbox/pepper-policy";
+import { hasPepperDocumentFpp, pepperDocumentComponents, samePepperDocumentBreakdown } from "../../src/features/financial/inbox/pepper-document-components";
 import { paymentBarcodeHash } from "../../src/features/financial/inbox/document-identity";
 import type { FinancialInboxMessage } from "../../src/features/financial/inbox/types";
 
@@ -61,7 +62,7 @@ test("a revisão de valor seleciona um único PDF da cobrança com a mesma evid�
   const pdf = { ...linked.attachments[0]!, contentType: "application/pdf", size: 500,
     storagePath: "financial-inbox/workspace/charge/attachments/boleto.pdf" };
   const message = { ...linked, id: "charge", workspaceId: "workspace", attachments: [pdf] };
-  assert.deepEqual(pepperAmountDocument(message), { storagePath: pdf.storagePath, sha256: pdf.sha256, text: "", needsTextVerification: false });
+  assert.deepEqual(pepperAmountDocument(message), { storagePath: pdf.storagePath, sha256: pdf.sha256, text: "", needsTextVerification: false, equivalentTexts: [] });
   assert.equal(pepperAmountDocument({ ...message, attachments: [pdf, pdf] }), null);
   assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, storagePath: pdf.storagePath.replace("/workspace/", "/other/") }] }), null);
   assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, extractedHints: { ...pdf.extractedHints!, amountCents: 123 } }] }), null);
@@ -71,7 +72,7 @@ test("a revisão de valor seleciona um único PDF da cobrança com a mesma evid�
   const updatedPdf = { ...linkedPdf, sha256: "a".repeat(64),
     storagePath: "financial-inbox/workspace/charge/linked/boleto-v2.pdf" };
   assert.deepEqual(pepperAmountDocument({ ...message, attachments: [linkedPdf, updatedPdf] }), {
-    storagePath: linkedPdf.storagePath, sha256: linkedPdf.sha256, text: barcode, needsTextVerification: false,
+    storagePath: linkedPdf.storagePath, sha256: linkedPdf.sha256, text: barcode, needsTextVerification: false, equivalentTexts: [barcode],
   });
   const conflict = { ...updatedPdf, extractedHints: { ...updatedPdf.extractedHints, dueDate: "2027-01-06" } };
   assert.equal(pepperAmountDocument({ ...message, attachments: [linkedPdf, conflict] }), null);
@@ -119,4 +120,25 @@ test("o registro precisa coincidir nos centros, valores e percentuais já aprova
   assert.equal(pepperExpenseMatches({ ...expense, apportionments: [
     { resultCenterId: "A", percentage: 50 }, { resultCenterId: "B", percentage: 50 },
   ] }, scoped, candidate, "pending"), false);
+});
+
+test("a composição do boleto coincide entre as vias Demonstrativo e Referência", () => {
+  const policy = {
+    fixedAliases: ["COND"], variableAliases: ["ENERG"],
+    additional: [{ label: "Fundo de Propaganda", aliases: ["TAXA FPP"], cents: 5000, accountPlanId: "publicidade" }],
+  };
+  const items = "COND. ÁREA COMUM DO MÊS 12/2026. COND. 500,00; ENERG. 971,10; CONSUMO 753; TARIFA 1,172406; TAXA FPP 50,00.";
+  const main = "Demonstrativo: REF. AO " + items;
+  const alternative = "VALOR DO DOCUMENTO: R$ 1.521,10. REFERÊNCIA: AO " + items;
+  const lines = [
+    { label: "COND", cents: 50000 }, { label: "ENERG", cents: 97110 }, { label: "TAXA FPP", cents: 5000 },
+  ];
+  const verified = { model: "gpt-6.3-astra", lines };
+
+  assert.deepEqual(pepperDocumentComponents(alternative, 152110, policy), lines);
+  assert.equal(hasPepperDocumentFpp(alternative), true);
+  assert.equal(samePepperDocumentBreakdown(main, 152110, policy, verified, [alternative]), true);
+  const divergent = alternative.replace("500,00", "550,00").replace("TAXA FPP 50,00.", "");
+  assert.equal(samePepperDocumentBreakdown(main, 152110, policy, verified, [divergent]), false);
+  assert.equal(pepperDocumentComponents("REFERÊNCIA: AO " + items, 152110, policy), null);
 });

@@ -12,6 +12,7 @@ import { readMobileBoletoDocument } from "../payment-requests/mobile-boleto.serv
 import { extractDeterministicFinancialDocumentText } from "./document-text";
 import { classifyFinancialEmail } from "./parser";
 import type { FinancialInboxMessage } from "./types";
+import { hasPepperDocumentFpp, samePepperDocumentBreakdown, type PepperDocumentBreakdown } from "./pepper-document-components";
 
 const reviewCollection = (workspaceId: string) =>
   financialDbAdmin.collection("financialInboxSettings").doc(workspaceId).collection("pepperReviews");
@@ -137,12 +138,14 @@ export async function openPepperAllocationReview(message: FinancialInboxMessage,
   });
 }
 
-export async function openPepperAmountReview(message: FinancialInboxMessage, candidate: PepperCase, today: string) {
+export async function openPepperAmountReview(message: FinancialInboxMessage, candidate: PepperCase, today: string,
+  suppliedBreakdown?: PepperDocumentBreakdown) {
   const rule = candidate.rule;
   const approval = rule?.amountReview;
   if (!rule || !approval || candidate.action !== "reconcile_forecast" || !message.classification.supplierName) return null;
   const document = await verifiedAmountDocument(message, false);
   if (!document || !pepperAmountIdentityMatches(document.text, rule)) return null;
+  if (rule.inboxApproval && !approval.documentComponents && hasPepperDocumentFpp(document.text, document.equivalentTexts)) return null;
   const ref = reviewCollection(message.workspaceId).doc(message.id);
   const fingerprint = pepperRuleFingerprint(rule);
   return financialDbAdmin.runTransaction(async transaction => {
@@ -158,9 +161,18 @@ export async function openPepperAmountReview(message: FinancialInboxMessage, can
     const { preview } = await readPepperAmountForecasts(transaction, message.workspaceId, latest, rule,
       message.classification.supplierName!, today);
     const review = reviewValue(current);
+    if (approval.documentComponents) {
+      const previousBreakdown = review?.ruleFingerprint === fingerprint && review.documentSha256 === document.sha256
+        ? review.amount?.documentBreakdown : undefined;
+      const analysis = suppliedBreakdown ?? previousBreakdown;
+      if (!analysis || !samePepperDocumentBreakdown(document.text, latest.amountCents, approval.documentComponents,
+        analysis, document.equivalentTexts)) return null;
+      preview.documentBreakdown = analysis;
+    }
     if (review?.pendingField === "amount" && review.messageUpdatedAt === message.updatedAt
       && review.ruleFingerprint === fingerprint && review.documentSha256 === document.sha256
-      && review.amount && samePepperAmountPreview(review.amount, preview)) return review;
+      && review.amount && samePepperAmountPreview(review.amount, preview)
+      && JSON.stringify(review.amount.documentBreakdown) === JSON.stringify(preview.documentBreakdown)) return review;
     const next: StoredReview = {
       workspaceId: message.workspaceId, unitId: rule.unitId, ruleId: rule.id, ruleFingerprint: fingerprint,
       messageUpdatedAt: message.updatedAt, status: "open", pendingField: "amount", description: preview.forecastDescription,
@@ -175,7 +187,7 @@ export async function openPepperAmountReview(message: FinancialInboxMessage, can
   });
 }
 
-export async function listPepperReviews(actor: ServerUserContext, supportsAmount = false) {
+export async function listPepperReviews(actor: ServerUserContext, supportsAmount = false, supportsDocumentComponents = false) {
   const { allUnits, unitIds } = resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin });
   const collection = reviewCollection(actor.workspace_id);
   const settings = await collection.parent!.get();
@@ -203,6 +215,7 @@ export async function listPepperReviews(actor: ServerUserContext, supportsAmount
     const rule = rules.get(review?.ruleFingerprint ?? "");
     if (!review || review.status !== "open" || review.workspaceId !== actor.workspace_id || !rule || !canExecutePepperRule(globalEnabled, rule, doc.id)
       || review.pendingField === "amount" && (!supportsAmount || !review.amount)
+      || rule.amountReview?.documentComponents && (!supportsDocumentComponents || !review.amount?.documentBreakdown)
       || !canAccessUnit(actor.userDoc, review.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) return [];
     return [review];
   });
@@ -223,6 +236,13 @@ export async function listPepperReviews(actor: ServerUserContext, supportsAmount
     return [{ id, version, description, pendingField, competence, centers, ...(amount && pendingField === "amount" ? {
       amount: { billedCents: amount.billedCents, dueDate: amount.dueDate, fixedLabel: amount.fixedLabel,
         variableLabel: amount.variableLabel, current: publicComponents(amount.current), future: amount.future.map(publicComponents),
+        ...(amount.documentBreakdown ? {
+          documentComponents: [
+            { label: amount.fixedLabel, cents: amount.documentBreakdown.lines[0]!.cents },
+            { label: amount.variableLabel, cents: amount.documentBreakdown.lines[1]!.cents },
+            ...(amount.additional ?? []),
+          ],
+        } : {}),
         documentAvailable: Boolean(review.documentSha256), expectedIdentityKind: review.expectedIdentityKind ?? null,
         expectedIdentityText: review.expectedIdentityText ?? null,
         registeredAdjustment: registered ? { reference: registered.reference, competence: registered.competence, fixedCents: registered.fixedCents } : null },
@@ -271,6 +291,12 @@ export async function answerPepperReview(actor: ServerUserContext, id: string, a
         || !pepperAmountIdentityMatches(document.text, activeRule)) {
         throw fail("PEPPER_REVIEW_DOCUMENT_UNAVAILABLE", "CONFLICT", "O boleto arquivado está indisponível para confirmar a revisão.");
       }
+      const components = activeRule.amountReview?.documentComponents;
+      if (components ? !samePepperDocumentBreakdown(document.text, candidate.amountCents, components,
+        review.amount.documentBreakdown, document.equivalentTexts)
+        : activeRule.inboxApproval && hasPepperDocumentFpp(document.text, document.equivalentTexts)) {
+        throw fail("PEPPER_REVIEW_DOCUMENT_COMPONENTS_REQUIRED", "CONFLICT", "A cobrança precisa de uma revisão com as rubricas do demonstrativo.");
+      }
       let futureProofSha256: string | null = null;
       if (answer.futureEvidence === "itemized_bill") {
         if (!itemizedPepperFixedAmountMatches(document.text, current.preview.fixedLabel, answer.fixedCents)) {
@@ -300,6 +326,7 @@ export async function answerPepperReview(actor: ServerUserContext, id: string, a
       evidence = { targetExpenseId: current.preview.current.id, billedCents: current.preview.billedCents,
         previousFixedCents: current.preview.current.fixedCents, previousVariableCents: current.preview.current.variableCents,
         fixedCents: answer.fixedCents, variableCents: answer.variableCents, futureFrom: answer.futureFrom ?? null,
+        ...(components ? { documentComponents: review.amount.documentBreakdown, additional: review.amount.additional ?? [] } : {}),
         futureEvidence: answer.futureEvidence ?? null, futureEvidenceReference: answer.futureEvidenceReference ?? null,
         identityEvidence: answer.identityEvidence ?? null, documentSha256: review.documentSha256, futureProofSha256 };
     } else if (review.pendingField === "allocation" && "apportionments" in answer) {
