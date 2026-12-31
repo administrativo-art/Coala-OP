@@ -6,6 +6,8 @@ Plano único de 2026: reúne os planos de `docs/planos`, a auditoria, a reposiç
 
 **30/12/2026 — [Cobertura por diarista](../engineering/flows/dp-schedules.md#cobertura-por-diarista)** implementada e testada no emulador. Cadastro do DP e coberturas por data com histórico separado dos turnos oficiais. Impacta o alerta de escala vazia e a rastreabilidade de pessoas. Preserva jornada, falta automática, ponto e folha. Pagamento e presença não foram automatizados. A liberação depende das revisões de qualidade e segurança, dos índices e da validação da implantação.
 
+**31/12/2026 — Repousos durante férias na escala.** A distribuição semanal da jornada reconhece semanas integralmente cobertas por gozo aprovado e interrompe a contagem de domingos no período de férias. Impacta os planos de [publicação de escalas](plano-publicacao-escalas.md) e [jornada e fechamento](plano-jornada-fechamento-rh.md). A apuração usa o registro de férias e mantém o DSR como ocorrência própria. [Fluxo de escalas](../engineering/flows/dp-schedules.md#publicação-local-em-31102026).
+
 ## Regra: consultar antes de implementar
 
 **Toda proposta de implementação começa por este documento**, antes de desenhar ou escrever código:

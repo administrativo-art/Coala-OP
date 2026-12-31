@@ -85,6 +85,50 @@ test('repouso semanal bloqueia semana completa com menos de dois DSR e confere d
   assert.equal(result.issues.some((issue) => issue.code === 'SUNDAY_REST_MISSING' && issue.date === '2026-11-15'), true);
 });
 
+test('gozo aprovado dispensa repousos separados nas semanas completas e interrompe a sequência dominical', () => {
+  const configured = journey('5x2-ferias', { scope: { kind: 'company' } }, {
+    weeklyRest: { placement: 'schedule', maxConsecutiveWorkDays: 5, distribution: 'weekly', sundayCadenceWeeks: 2 },
+  });
+  const shifts = [
+    ...['2026-12-27', '2026-12-28', '2027-01-01'].map(date => ({
+      id: date, userId: 'person-1', date, type: 'day_off' as const, unitId: 'unit-1',
+    })),
+    ...['2027-01-02', '2027-01-03'].map(date => ({
+      id: date, userId: 'person-1', date, type: 'work' as const, unitId: 'unit-1', manualWorkMinutes: 360,
+    })),
+  ];
+  const input = {
+    journeys: [configured], people: { 'person-1': target }, shifts,
+    periodStart: '2027-01-01', periodEnd: '2027-01-31', historyFrom: '2026-12-27',
+  };
+  const count = (result: ReturnType<typeof validateDPJourneySchedule>, code: string) =>
+    result.issues.filter(issue => issue.code === code).length;
+  const withoutVacation = validateDPJourneySchedule(input);
+  assert.equal(count(withoutVacation, 'WEEKLY_REST_MISSING'), 4);
+  assert.equal(count(withoutVacation, 'SUNDAY_REST_MISSING'), 4);
+
+  const full = validateDPJourneySchedule({
+    ...input, approvedVacations: new Map([['person-1', [{ startDate: '2027-01-04', endDate: '2027-02-02' }]]]),
+  });
+  assert.equal(full.status, 'ok');
+  assert.deepEqual(full.people['person-1'].restSummary?.monthRestDates, ['2027-01-01']);
+  assert.deepEqual(full.people['person-1'].restSummary?.weeks.map(week => week.required), [2, 0, 0, 0, 0]);
+
+  const partial = validateDPJourneySchedule({
+    ...input, approvedVacations: new Map([['person-1', [{ startDate: '2027-01-06', endDate: '2027-02-02' }]]]),
+  });
+  assert.deepEqual(partial.issues.filter(issue => issue.code === 'WEEKLY_REST_MISSING').map(issue => issue.date), ['2027-01-10']);
+  assert.equal(count(partial, 'SUNDAY_REST_MISSING'), 0);
+
+  const workDuringVacation = validateDPJourneySchedule({
+    ...input,
+    shifts: [...shifts, { id: 'work-in-vacation', userId: 'person-1', date: '2027-01-10', type: 'work', unitId: 'unit-1', manualWorkMinutes: 360 }],
+    approvedVacations: new Map([['person-1', [{ startDate: '2027-01-04', endDate: '2027-02-02' }]]]),
+  });
+  assert.equal(count(workDuringVacation, 'WEEKLY_REST_MISSING'), 1);
+  assert.equal(count(workDuringVacation, 'SUNDAY_REST_MISSING'), 1);
+});
+
 test('compensação mensal aceita semana com um repouso mas exige média mensal', () => {
   const configured = journey('mensal', { scope: { kind: 'company' } }, {
     weeklyMinutes: 2400,
