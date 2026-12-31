@@ -1,6 +1,11 @@
 import { addDays, differenceInCalendarDays, format, parseISO, startOfWeek } from 'date-fns';
 
-import { resolveDPJourney, type DPJourneyResolutionTarget, type DPJourneyResolvedBy } from '@/lib/dp-journey-resolution';
+import {
+  resolveDPJourney,
+  type DPJourneyResolution,
+  type DPJourneyResolutionTarget,
+  type DPJourneyResolvedBy,
+} from '@/lib/dp-journey-resolution';
 import { shiftDurationSummary, shiftJourneyComparisons } from '@/lib/dp-shift-duration';
 import { isShiftDefinitionCompatibleWithJourney } from '@/lib/dp-time-config-rules';
 import type { DPJourney } from '@/types';
@@ -126,7 +131,7 @@ function journeySummary(journey: DPJourney, resolvedBy: DPJourneyResolvedBy) {
 export function resolveScheduleRestMonth(
   periodStart: string,
   periodEnd: string,
-  resolveAt: (date: string) => ReturnType<typeof resolveDPJourney>,
+  resolveAt: (date: string) => DPJourneyResolution,
 ) {
   const firstDay = parseISO(periodStart);
   const days = differenceInCalendarDays(parseISO(periodEnd), firstDay) + 1;
