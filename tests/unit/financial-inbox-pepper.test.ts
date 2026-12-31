@@ -73,9 +73,10 @@ test("a revisão de valor seleciona um único PDF da cobrança com a mesma evid�
   assert.deepEqual(pepperAmountDocument({ ...message, attachments: [linkedPdf, updatedPdf] }), {
     storagePath: linkedPdf.storagePath, sha256: linkedPdf.sha256, text: barcode, needsTextVerification: false,
   });
-  assert.equal(pepperAmountDocument({ ...message, attachments: [
-    linkedPdf, { ...updatedPdf, extractedHints: { ...pdf.extractedHints!, dueDate: "2027-01-06" } },
-  ] }), null);
+  const conflict = { ...updatedPdf, extractedHints: { ...updatedPdf.extractedHints, dueDate: "2027-01-06" } };
+  assert.equal(pepperAmountDocument({ ...message, attachments: [linkedPdf, conflict] }), null);
+  assert.equal(pepperCase({ ...message, attachments: [linkedPdf, updatedPdf] }, today, [rule])?.action, "prepare_linked");
+  assert.equal(pepperCase({ ...message, attachments: [linkedPdf, conflict] }, today, [rule]), null);
 });
 
 test("a série sem conta exige uma referência inequívoca do documento", () => {

@@ -6,7 +6,7 @@ import { bankSlipAmountCents, normalizePaymentBarcode } from "./parser";
 import { paymentBarcodeHash } from "./document-identity";
 import { hasVerifiedInboxSender } from "./triage-policy";
 import { storedInboxBoletoPdfs } from "./existing-expense-boleto";
-import { assessLinkedBoletoVersions } from "./linked-boleto-versions";
+import { assessLinkedBoletoVersions, hasUnresolvedLinkedBoletoVersions } from "./linked-boleto-versions";
 import type { FinancialInboxMessage } from "./types";
 
 export const PEPPER_ACTOR = { uid: "system:financial-inbox-pepper", email: null, name: "Pepper Potts" } as const;
@@ -136,6 +136,7 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
   if (!barcode || amountCents == null || !Number.isSafeInteger(amountCents) || amountCents <= 0
     || bankSlipAmountCents(barcode) !== amountCents || !isValidFinancialDateIso(dueDate) || dueDate < today
     || !competence || !/^\d{4}-(0[1-9]|1[0-2])$/.test(competence)) return null;
+  if (hasUnresolvedLinkedBoletoVersions(message, storedInboxBoletoPdfs(message))) return null;
   const provenArchive = message.attachments.some(attachment => attachment.archiveStatus === "stored"
       && attachment.sha256 && normalizePaymentBarcode(attachment.extractedHints?.barcode ?? "") === barcode
       && attachment.extractedHints?.amountCents === amountCents && attachment.extractedHints.dueDate === dueDate

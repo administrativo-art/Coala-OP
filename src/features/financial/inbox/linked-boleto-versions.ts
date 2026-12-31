@@ -86,3 +86,18 @@ export function assessLinkedBoletoVersions(
   if (identities.size > 1 || incompatibleNames || indicators.some(values => new Set(values).size > 1)) return "ambiguous";
   return pending ? "needs_extraction" : "equivalent";
 }
+
+export function hasUnresolvedLinkedBoletoVersions(
+  message: Pick<FinancialInboxMessage, "id" | "workspaceId" | "provider">,
+  files: readonly FinancialInboxAttachment[],
+) {
+  const groups = new Map<string, FinancialInboxAttachment[]>();
+  for (const file of files) {
+    if (file.sourceType !== "link" || !file.sourceFingerprint) continue;
+    const group = groups.get(file.sourceFingerprint) ?? [];
+    group.push(file);
+    groups.set(file.sourceFingerprint, group);
+  }
+  return [...groups.values()].some(group => new Set(group.map(file => file.sha256)).size > 1
+    && assessLinkedBoletoVersions(message, group) !== "equivalent");
+}
