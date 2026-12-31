@@ -71,7 +71,7 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
   const { rule, amountReview } = await financialDbAdmin.runTransaction(async transaction => {
     const [job, settings, review] = await transaction.getAll(record, settingsRef(), reviewRef);
     const approved = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
-    if (!canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id, today)
+    if (!canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id)
       || !approved.some(item => pepperRuleFingerprint(item) === fingerprint)) throw new Error("PEPPER_EXECUTION_DISABLED");
     if (Number(job.get("leaseUntil") ?? 0) > Date.now()) throw new Error("PEPPER_JOB_BUSY");
     const reviewRequired = approvedRule.allocationReviewCenterIds || candidate.provisionedAmountCents !== undefined;
@@ -106,20 +106,20 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
     return { rule: effectiveRule, amountReview };
   });
 
-  async function authorize(transaction: FirebaseFirestore.Transaction) {
+  const authorize = async (transaction: FirebaseFirestore.Transaction) => {
     const messageRef = financialDbAdmin.collection("financialInboxMessages").doc(message.id);
     const [lease, settings, source] = await transaction.getAll(record, settingsRef(), messageRef);
     const approved = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     if (lease.get("lease") !== lock || Number(lease.get("leaseUntil") ?? 0) <= Date.now()
       || lease.get("ruleFingerprint") !== fingerprint
-      || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id, today)) {
+      || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id)) {
       throw new Error("PEPPER_EXECUTION_DISABLED");
     }
     if (!source.exists || source.get("workspaceId") !== WORKSPACE_ID) throw new Error("PEPPER_CASE_CHANGED");
     const current = { ...source.data(), id: source.id } as FinancialInboxMessage;
     const currentRule = pepperCase(current, today, approved)?.rule;
     if (!currentRule || pepperRuleFingerprint(currentRule) !== fingerprint) throw new Error("PEPPER_CASE_CHANGED");
-  }
+  };
 
   const confirmedSteps: string[] = [...(candidate.checkpoint?.confirmedSteps ?? [])];
   let targetId = candidate.targetId;

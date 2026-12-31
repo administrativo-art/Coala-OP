@@ -43,26 +43,31 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
   });
   await financialDbAdmin.runTransaction(async transaction => {
     const [current, settings] = await transaction.getAll(sourceRef, settingsRef);
-    if (current.get("workspaceId") !== workspaceId || current.get("updatedAt") !== message.updatedAt
+    const approvalDate = financialDateKey(new Date());
+    if (!approvalDate || approvalDate < rule.validFrom || approvalDate > rule.validUntil
+      || current.get("workspaceId") !== workspaceId || current.get("updatedAt") !== message.updatedAt
       || current.get("status") !== "suggestion_available" || current.get("paymentRequestId")
       || settings.get("workspaceId") && settings.get("workspaceId") !== workspaceId) {
       throw conflict("PEPPER_APPROVAL_CASE_CHANGED", "A cobrança mudou. Confira o estado atual antes de liberar a revisão.");
     }
     const rules = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     const existing = rules.find(item => item.inboxApproval?.messageId === messageId);
-    if (existing && existing.validUntil >= today && pepperRuleFingerprint(existing) !== fingerprint) {
+    if (existing && existing.validUntil >= approvalDate && pepperRuleFingerprint(existing) !== fingerprint) {
       throw conflict("PEPPER_APPROVAL_ALREADY_EXISTS", "A cobrança já tem uma regra individual aprovada.");
     }
-    await readPepperAmountForecasts(transaction, workspaceId, candidate, rule, message.classification.supplierName!, today)
+    await readPepperAmountForecasts(transaction, workspaceId, candidate, rule, message.classification.supplierName!, approvalDate)
       .catch(() => { throw conflict("PEPPER_APPROVAL_FORECAST_CHANGED", "A provisão e suas parcelas contábeis precisam de conferência."); });
     if (existing && pepperRuleFingerprint(existing) === fingerprint) return;
-    const next = pepperRulesSchema.safeParse([...rules.filter(item => item.id !== existing?.id), rule]);
+    const expired = rules.filter(item => item.inboxApproval && item.validUntil < approvalDate);
+    const active = rules.filter(item => item.id !== existing?.id && !expired.includes(item));
+    const next = pepperRulesSchema.safeParse([...active, rule]);
     if (!next.success) throw conflict("PEPPER_APPROVAL_RULE_CONFLICT", "A configuração não comporta outra regra individual.");
     transaction.set(settingsRef, { workspaceId, pepperPreparationRules: next.data }, { merge: true });
     transaction.create(settingsRef.collection("events").doc(), {
       type: "PEPPER_INBOX_AMOUNT_RULE_APPROVED", actorId, workspaceId, messageId, at: new Date().toISOString(),
       provisionId: expected.provisionId, documentSha256: expected.documentSha256, ruleFingerprint: fingerprint,
       previousRuleFingerprint: existing ? pepperRuleFingerprint(existing) : null,
+      expiredRuleFingerprints: expired.map(pepperRuleFingerprint),
     });
   });
 

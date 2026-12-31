@@ -406,7 +406,10 @@ try {
       const yesterday = financialDateKey(new Date(now.getTime() - 86_400_000))!;
       const [expiredRule] = pepperRulesSchema.parse([{ ...approvalInput, id: `charge-${toReview.id}`,
         validFrom: yesterday, validUntil: yesterday, inboxApproval: { messageId: toReview.id, ...expected } }]);
-      await settings.update({ pepperPreparationRules: [amountRule, expiredRule] });
+      const expiredRules = [expiredRule, ...Array.from({ length: 29 }, (_, index) => ({
+        ...expiredRule, id: `expired_${index}`, inboxApproval: { ...expiredRule.inboxApproval!, messageId: `past_${index}` },
+      }))];
+      await settings.update({ pepperPreparationRules: expiredRules });
       assert.equal(pepperCase(toReview, today, [expiredRule, amountRule])?.rule?.id, amountRule.id);
       await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
         { ...expected, documentSha256: "b".repeat(64) }, approvalInput), /identidade da cobrança/);
@@ -417,12 +420,15 @@ try {
       const configured = await settings.get();
       assert.equal(configured.get("pepperExecutionEnabled"), false);
       activeRules = pepperRulesSchema.parse(configured.get("pepperPreparationRules"));
+      assert.equal(activeRules.length, 1);
       const scopedRule = activeRules.find(item => item.inboxApproval?.messageId === toReview.id);
       assert.ok(scopedRule);
       assert.equal(pepperCase({ ...toReview, id: "other_charge" }, today, [scopedRule])?.rule ?? null, null);
       assert.equal(pepperCase({ ...toReview, provisionSuggestion: { ...suggestion, provisionExpenseId: "other_forecast" } },
         today, activeRules), null);
-      assert.equal((await settings.collection("events").where("type", "==", "PEPPER_INBOX_AMOUNT_RULE_APPROVED").get()).size, 1);
+      const approvals = await settings.collection("events").where("type", "==", "PEPPER_INBOX_AMOUNT_RULE_APPROVED").get();
+      assert.equal(approvals.size, 1);
+      assert.equal(approvals.docs[0].get("expiredRuleFingerprints").length, 30);
       const old = financialDbAdmin.batch();
       for (let index = 0; index < 50; index++) {
         old.set(settings.collection("pepperReviews").doc(`archived_${index}`), { status: "open", workspaceId });
@@ -438,6 +444,11 @@ try {
     assert.equal(first.amount.future.length, changeFuture ? 1 : 0);
     assert.equal((await listPepperReviews(operator)).some(item => item.id === toReview.id), false);
     assert.ok((await listPepperReviews(operator, true)).find(item => item.id === toReview.id)?.amount);
+    if (!changeFuture) {
+      const cleanup = financialDbAdmin.batch();
+      for (let index = 0; index < 50; index++) cleanup.delete(settings.collection("pepperReviews").doc(`archived_${index}`));
+      await cleanup.commit();
+    }
     assert.equal(await readPepperAmountDocument({ ...operator, workspace_id: "another_workspace" }, toReview.id, first.version), null);
     assert.equal(await readPepperAmountDocument(operator, toReview.id, first.version + 1), null);
     assert.deepEqual(await readPepperAmountDocument(operator, toReview.id, first.version), pdfBytes);
