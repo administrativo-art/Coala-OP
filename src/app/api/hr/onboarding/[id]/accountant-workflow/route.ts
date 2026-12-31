@@ -14,6 +14,7 @@ import { getStorage } from 'firebase-admin/storage';
 import { AccountantPackageFileError, buildAccountantPackagePdf } from '@/features/hr/accountant/package-pdf.server';
 import { accountantPackageSources } from '@/features/hr/accountant/package-sources';
 import { parseReviewedFormData, REVIEWED_FORM_FIELDS } from '@/features/hr/accountant/reviewed-form-data';
+import { isPersonFormField, planAccountantPersonCorrection } from '@/features/hr/accountant/person-data';
 import { accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
 import { accountantAdmissionEmailContent, renderAccountantAdmissionEmail } from '@/features/hr/accountant/emails';
 import {
@@ -73,8 +74,11 @@ function completionAfterAccountant(process: Record<string, unknown>) {
   return next ? { stages, next } : null;
 }
 
-async function addEvent(processId: string, type: string, access: Awaited<ReturnType<typeof assertFormalizationAccess>>, data: Record<string, unknown> = {}) {
-  await hrDbAdmin.collection('onboardingProcesses').doc(processId).collection('accountantEvents').doc(randomUUID()).set({ type, at: new Date().toISOString(), actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, ...data });
+async function addEvent(processId: string, type: string, access: Awaited<ReturnType<typeof assertFormalizationAccess>>, data: Record<string, unknown> = {}, transaction?: FirebaseFirestore.Transaction) {
+  const event = hrDbAdmin.collection('onboardingProcesses').doc(processId).collection('accountantEvents').doc(randomUUID());
+  const value = { type, at: new Date().toISOString(), actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, ...data };
+  if (transaction) transaction.set(event, value);
+  else await event.set(value);
 }
 
 async function latestForm(processId: string, workflow: Record<string, unknown>): Promise<({ id: string } & Record<string, unknown>) | null> {
@@ -296,26 +300,52 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
   if (action === 'set_form_data') {
     const parsed = parseReviewedFormData(body.formData);
     if (!parsed.data) return NextResponse.json({ error: parsed.error }, { status: 400 });
-    const currentFormData = record(workflow.formData);
-    const changedFields = REVIEWED_FORM_FIELDS
-      .filter(([key, , max]) => parsed.data[key] !== undefined && text(currentFormData[key], max) !== parsed.data[key])
-      .map(([key]) => key);
-    if (!changedFields.length) return NextResponse.json({ ok: true, unchanged: true });
-    const invalidatedWorkflow = invalidateAccountantFormVersion(workflow, 'reviewed_form_data_changed', now);
-    await Promise.all([
-      processRef.set({
+    const data = parsed.data;
+    // Nome, CPF e estado civil mudam o cadastro da pessoa: exigem também conduzir a integração.
+    if (Object.keys(data).some(isPersonFormField) && !hasFormalizationPermission(access.permissions, 'onboarding.manage', access.isDefaultAdmin)) {
+      throw new AppError({ code: 'ACCOUNTANT_PERSON_DATA_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para alterar os dados da pessoa.', httpStatus: 403 });
+    }
+    if (data.employeeCpf !== undefined && !hasFormalizationPermission(access.permissions, 'sensitiveData.view', access.isDefaultAdmin)) {
+      throw new AppError({ code: 'ACCOUNTANT_PERSON_DATA_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para consultar ou alterar o CPF.', httpStatus: 403 });
+    }
+    const changedFields = await hrDbAdmin.runTransaction(async (tx) => {
+      const current = await tx.get(processRef);
+      if (!current.updateTime || !snapshot.updateTime?.isEqual(current.updateTime)) {
+        throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de salvar.' });
+      }
+      const currentProcess = current.data() ?? {};
+      const currentWorkflow = record(currentProcess.accountantWorkflow);
+      const currentFormData = record(currentWorkflow.formData);
+      const person = planAccountantPersonCorrection(currentProcess, data);
+      if (!person.ok) {
+        throw new AppError({ code: 'ACCOUNTANT_PERSON_DATA_REFUSED', kind: person.status === 409 ? 'CONFLICT' : 'VALIDATION', safeMessage: person.error, httpStatus: person.status });
+      }
+      const formFields = REVIEWED_FORM_FIELDS
+        .filter(([key, , max]) => !isPersonFormField(key) && data[key] !== undefined && text(currentFormData[key], max) !== data[key])
+        .map(([key]) => key as string);
+      const changed = [...formFields, ...person.changedFields];
+      if (!changed.length) return changed;
+      const formData = { ...currentFormData, ...Object.fromEntries(formFields.map((key) => [key, data[key]])), ...person.formData };
+      tx.set(processRef, {
+        ...person.update,
         accountantWorkflow: {
-          ...invalidatedWorkflow,
-          status: text(workflow.latestFormId) ? 'form_generated' : 'pending',
-          formData: { ...currentFormData, ...parsed.data },
+          ...invalidateAccountantFormVersion(currentWorkflow, 'reviewed_form_data_changed', now),
+          status: text(currentWorkflow.latestFormId) ? 'form_generated' : 'pending',
+          formData,
           reviewedFormDataUpdatedAt: now,
           reviewedFormDataUpdatedBy: access.decoded.uid,
           updatedAt: now,
         },
         updatedAt: now,
-      }, { merge: true }),
-      addEvent(id, 'ACCOUNTANT_FORM_DATA_UPDATED', access, { changedFields }),
-    ]);
+      }, { merge: true });
+      await addEvent(id, 'ACCOUNTANT_FORM_DATA_UPDATED', access, { changedFields: changed }, tx);
+      // Só os nomes dos campos: os valores não entram na auditoria.
+      if (person.cadastroFields.length) {
+        tx.set(processRef.collection('audit').doc(), { action: 'PERSON_DATA_CORRECTED', source: 'accountant_stage', actorId: access.decoded.uid, fieldIds: person.cadastroFields, at: now });
+      }
+      return changed;
+    });
+    if (!changedFields.length) return NextResponse.json({ ok: true, unchanged: true });
     return NextResponse.json({ ok: true, changedFields });
   }
 

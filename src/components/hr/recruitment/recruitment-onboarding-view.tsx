@@ -26,6 +26,7 @@ import { canUpdateExpectedAdmissionDate } from '@/features/hr/onboarding-lifecyc
 import { resolveTransportVoucherServiceStatus } from '@/features/hr/onboarding/benefit-service-status';
 import { formatBrlCurrency, parseBrlCurrency } from '@/features/hr/compensation/brl-currency';
 import { isAutomaticAccountantDocument } from '@/features/hr/accountant/document-selection';
+import { isPersonFormField } from '@/features/hr/accountant/person-data';
 import { accountantSentVersionOutdated } from '@/features/hr/accountant/sent-version';
 import { AccountantStage, type AccountantStageField } from '@/features/hr/accountant/accountant-stage';
 import { isPreviewableDocumentContentType } from '@/features/hr/documents/preview-content-type';
@@ -3281,7 +3282,9 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
       draft: accountantFormTextDraft[field.key],
       input: field.wide ? 'textarea' : field.options ? 'select' : 'text',
       options: field.options,
-      editable: canManageAccountantProcess,
+      // Dado da pessoa muda o cadastro: exige também conduzir a integração, e ver o CPF para alterá-lo.
+      editable: canManageAccountantProcess && (!isPersonFormField(field.key) || (canManage && (field.key !== 'employeeCpf' || canViewSensitiveData))),
+      hint: isPersonFormField(field.key) ? 'Salvar também corrige o cadastro da pessoa. Confira se o ASO e os documentos têm o mesmo dado.' : undefined,
       onChange: value => setAccountantFormTextDraft(previous => ({ ...previous, [field.key]: value })),
       onBlur: field.key === 'employerCnpj'
         ? () => setAccountantFormTextDraft(previous => ({ ...previous, employerCnpj: CnpjValidator.format(previous.employerCnpj) }))
