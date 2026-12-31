@@ -260,7 +260,8 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
         composable("signage") { SignageScreen(hiltViewModel(), back) }
         composable("payments") { PaymentsScreen(hiltViewModel(), back) }
         composable("pepper/reviews?focus={focus}", arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })) {
-            PepperReviewsScreen(hiltViewModel(), it.arguments?.getString("focus"), back)
+            PepperReviewsScreen(hiltViewModel(), hiltViewModel(), it.arguments?.getString("focus"), back,
+                onOpenPayments = { nav.navigate("payments") { popUpTo("home"); launchSingleTop = true } })
         }
         composable("payments/attention") { PaymentsScreen(hiltViewModel(), back, "attention") }
         composable("time") { entry -> TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back,

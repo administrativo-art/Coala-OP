@@ -220,3 +220,11 @@ export function mobilePaymentActions(request: BankPaymentRequest, actor: MobileA
   }
   return request.status === "ready_to_submit" && canSend ? ["submit"] : [];
 }
+
+
+export function canAuthorizeAndSubmitMobileBoleto(request: BankPaymentRequest, actor: MobileActor, context: {
+  interConfigured: boolean; today: string;
+}) {
+  return request.paymentRail === "barcode" && mobilePaymentActions(request, actor, context).includes("authorize")
+    && mobilePaymentActions({ ...request, status: "ready_to_submit" }, actor, context).includes("submit");
+}

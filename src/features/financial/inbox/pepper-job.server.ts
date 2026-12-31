@@ -153,6 +153,6 @@ export async function resumePepperReview(messageId: string) {
   if (!kind || !await reviewReady(message, candidate, true, today, kind)) return { status: "pending" as const };
   const decision = await decideWithPepper(candidate);
   if (decision.decision !== candidate.action) return { status: "pending" as const };
-  await executePepperInbox(message, candidate, today);
-  return { status: "prepared" as const };
+  const { orderId } = await executePepperInbox(message, candidate, today);
+  return { status: "prepared" as const, paymentRequestId: orderId };
 }

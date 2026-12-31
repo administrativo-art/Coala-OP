@@ -32,11 +32,12 @@ import kotlinx.serialization.ExperimentalSerializationApi
 @Serializable data class PepperReviewReply(val id: String, val answer: PepperReviewAnswer)
 @Serializable data class PepperAmountReply(val id: String, val answer: PepperAmountAnswer)
 @Serializable data class PepperAmountAnswer(val version: Int, val fixedCents: Long, val variableCents: Long, val futureFrom: String? = null, val futureEvidence: String? = null, val identityEvidence: String? = null, val futureEvidenceReference: String? = null, val documentComponentsConfirmed: Boolean? = null)
-@Serializable data class PepperReviewResult(val status: String)
+@Serializable data class PepperReviewResult(val status: String, val paymentRequestId: String? = null)
 @Serializable data class PaymentList(val payments: List<PaymentItem> = emptyList(), val truncated: Boolean = false)
 /** What the server allows on this payment right now: "authorize", "authorize_and_submit" or "submit". */
 @Serializable data class PaymentDetailResponse(val payment: PaymentItem, val actions: List<String> = emptyList(),
-    val version: String = "", val hasDocument: Boolean = false, val requestedOn: String? = null, val expense: LinkedPaymentExpense? = null)
+    val version: String = "", val hasDocument: Boolean = false, val requestedOn: String? = null, val expense: LinkedPaymentExpense? = null,
+    val canAuthorizeAndSubmitBoleto: Boolean = false)
 @Serializable data class LinkedPaymentExpense(val reference: String, val category: String? = null, val unitName: String? = null,
     val referenceCenter: String? = null, val totalValue: Double? = null, val installment: PaymentExpenseInstallment? = null,
     val allocations: List<PaymentExpenseAllocation> = emptyList())
