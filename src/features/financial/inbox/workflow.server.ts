@@ -55,7 +55,7 @@ import {
 } from "./search-index";
 import { isConfirmedSecondaryInboxReminder, planInboxReminderPayment, readInboxReminderPayment } from "./settled-reminder.server";
 import { classificationForFinancialInboxReanalysis } from "./reanalysis-classification";
-import type { FinancialInboxMessage } from "./types";
+import type { FinancialInboxClassification, FinancialInboxMessage } from "./types";
 import {
   financialInboxManualArchivePlan,
   FINANCIAL_INBOX_RETENTION_POLICY_VERSION,
@@ -263,26 +263,26 @@ export async function analyzeFinancialInboxMessage(
     senderAuthenticated: hasVerifiedInboxSender(message),
   });
   const analysisCanResolve = !message.linkedProvisionId && EXISTING_EXPENSE_BOLETO_DEFAULT_STATUS.includes(message.status);
-  let expenseBoletoRequiresReview = false;
-  if (analysisCanResolve && storedInboxPdfHashes({ ...message, attachments: deterministicDocuments.attachments }).length) {
-    const result = await recognizeExistingExpenseBoleto({
+  const recognize = (documents: typeof deterministicDocuments, classification: FinancialInboxClassification) =>
+    recognizeExistingExpenseBoleto({
       messageId: id, workspaceId: message.workspaceId, actorId: "system:financial-inbox",
       analysis: {
         claimId: analysisId,
         expected: message,
         message: {
           ...message,
-          classification: deterministicClassification,
-          attachments: deterministicDocuments.attachments,
-          archiveWarnings: [...new Set([...(message.archiveWarnings ?? []), ...deterministicDocuments.warnings])],
-          linkResolution: deterministicDocuments.linkResolution,
+          classification,
+          attachments: documents.attachments,
+          archiveWarnings: [...new Set([...(message.archiveWarnings ?? []), ...documents.warnings])],
+          linkResolution: documents.linkResolution,
         },
       },
     });
-    if (result.outcome === "matched" || result.outcome === "already_applied") return getFinancialInboxMessage(id);
-    if (result.outcome === "message_conflict" || result.outcome === "not_found") return getFinancialInboxMessage(id);
-    expenseBoletoRequiresReview = !["no_match", "manual_mode"].includes(result.outcome);
-  }
+  const recognitionEndsAnalysis = (outcome: string | undefined) =>
+    outcome === "matched" || outcome === "already_applied" || outcome === "message_conflict" || outcome === "not_found";
+  let recognition = analysisCanResolve && storedInboxPdfHashes({ ...message, attachments: deterministicDocuments.attachments }).length
+    ? await recognize(deterministicDocuments, deterministicClassification) : null;
+  if (recognitionEndsAnalysis(recognition?.outcome)) return getFinancialInboxMessage(id);
   // Documento genérico só deixa o parser local quando já há evidência financeira
   // ou o domínio cadastrado possui autenticação alinhada. Ruído não chama IA.
   const allowDocumentAi = shouldAttemptFinancialInboxDocumentAi({
@@ -308,6 +308,12 @@ export async function analyzeFinancialInboxMessage(
     current: message.classification,
     reparsed,
   });
+  if (allowDocumentAi && recognition?.outcome === "needs_extraction") {
+    recognition = await recognize(documents, classification);
+    if (recognitionEndsAnalysis(recognition.outcome)) return getFinancialInboxMessage(id);
+  }
+  const expenseBoletoRequiresReview = Boolean(recognition && !["no_match", "manual_mode"].includes(recognition.outcome));
+
   const triage = triageFinancialInboxMessage({
     classification, senderDomain: message.senderDomain,
     attachments: documents.attachments, trustedSuppliers,
