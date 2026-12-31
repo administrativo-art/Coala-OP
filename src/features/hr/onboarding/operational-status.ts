@@ -1,3 +1,4 @@
+import { accountantSentVersionOutdated } from '@/features/hr/accountant/sent-version';
 import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
 import { readFieldCorrections } from '@/lib/hr/onboarding-field-corrections';
 import type { OnboardingDocument, OnboardingProcess, PjOnboardingStepId } from '@/types';
@@ -363,6 +364,9 @@ function resolveCltStatus(process: OnboardingProcess, now: Date) {
   if (stage === 'accountant') {
     if (accountant?.registryDocument?.status === 'received' || accountant?.registryDocument?.status === 'rejected') {
       return status(process, 'hr_action', 'RH precisa revisar a ficha do contador', 'A Ficha de Registro de Empregado foi devolvida.', 'rh', now);
+    }
+    if (accountantSentVersionOutdated(accountant)) {
+      return status(process, 'hr_action', 'Reenviar ao contador', 'O formulário mudou depois do envio. Valide a versão nova e envie de novo.', 'rh', now);
     }
     if (accountant?.email?.sentAt) {
       return status(process, 'waiting_person', 'Aguardando retorno do contador', 'O pacote admissional foi enviado com o link de devolução.', 'third_party', now);

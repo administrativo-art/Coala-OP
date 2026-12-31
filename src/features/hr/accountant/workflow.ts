@@ -69,6 +69,18 @@ export function onboardingIdentityReadyForClinic(process: {
     && !fields.some(entry => entry?.id === 'fullName' || entry?.id === 'cpf');
 }
 
+type ReturnableDocument = Pick<OnboardingDocument, 'id' | 'accountantReturnedAt' | 'status'>;
+
+/** Documento devolvido na etapa do contador segura o processo até ser aprovado, mesmo sendo opcional. */
+function holdsAccountantStage(document: ReturnableDocument & Parameters<typeof isOnboardingDocumentRequired>[0]) {
+  return isOnboardingDocumentRequired(document) || Boolean(document.accountantReturnedAt);
+}
+
+export function accountantReturnPending(documents: OnboardingDocument[], publicFormAnswers?: unknown) {
+  return applicableOnboardingDocuments(documents, publicFormAnswers)
+    .some(document => Boolean(document.accountantReturnedAt) && document.status !== 'approved');
+}
+
 export function missingAccountantPrerequisites(input: {
   documents: OnboardingDocument[];
   asoApproved: boolean;
@@ -80,7 +92,7 @@ export function missingAccountantPrerequisites(input: {
   const requiredCandidateDocuments = applicableOnboardingDocuments(
     input.documents,
     input.publicFormAnswers,
-  ).filter(isOnboardingDocumentRequired);
+  ).filter(holdsAccountantStage);
   if (requiredCandidateDocuments.some((document) => document.status !== 'approved')) {
     missing.push('aprovação de todos os documentos obrigatórios do candidato');
   }

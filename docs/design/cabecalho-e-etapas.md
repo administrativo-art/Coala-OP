@@ -48,3 +48,23 @@ Miniatura do celular, título, formato, status e selo de mídia, trecho da legen
 
 - Detalhe de registro abre em `SidePanel` (nunca embaixo da lista) e traz Anterior/Próximo para revisar em sequência.
 - Tudo com `motion-reduce`; nenhuma animação é a única forma de comunicar estado.
+
+## Integração do RH: cabeçalho da pessoa e etapas
+
+Decisão do programador em 30/12/2026.
+
+- **Cabeçalho da pessoa** em uma linha: avatar, nome e e-mail, cargo, função e unidade; à direita, data de admissão, situação e links. Sem cards de resumo (documentos, etapa, parada, responsável).
+- **Etapas em linha do tempo**, num cartão branco baixo (menos de 80 px): um ponto com ícone por etapa e o nome embaixo. A linha passa atrás dos pontos.
+- A situação é identificada só pela cor: concluída em verde claro, atual em rosa com aro, futura em cinza, treinamento em violeta. Sem "Momento atual", "Etapa atual", "A seguir" ou contadores.
+- A etapa aberta só para consulta recebe contorno escuro e nome sublinhado.
+- A admissão é um marco na linha, sem clique. "Finalizado" entra depois da formalização.
+- Sem barra de título repetindo a etapa acima do conteúdo.
+
+## Etapa do contador: lista e visor
+
+Decisão do programador em 30/12/2026.
+
+- Barra escura com três abas (Conferir, Enviar e receber, Histórico) e a situação à direita.
+- Em Conferir, lista à esquerda (320 px a partir de `lg`) e um visor à direita; cada documento tem **Ver PDF** e **Ver dados**.
+- Em Ver dados, a linha destaca ao passar o cursor. No formulário, clicar no dado corrige só aquele campo.
+- Devolver documento pede o motivo na própria tela, sem janela do navegador.

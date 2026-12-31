@@ -7587,6 +7587,7 @@ export function RecruitmentShell({ section = 'jobs' }: { section?: RecruitmentSe
           getToken={getToken}
           canManage={canManage}
           canViewAso={canViewAso}
+          canViewDocuments={hasFormalizationPermission(permissions, 'documents.view')}
           canManageAso={canManageAso}
           canViewAccountant={canViewAccountant}
           canManageAccountant={canManageAccountant}
