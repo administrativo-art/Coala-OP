@@ -18,6 +18,7 @@ import {
   storedInboxPdfHashes,
   type ExistingExpenseBoletoConfirmation,
 } from "./existing-expense-boleto";
+import { assessLinkedBoletoVersions } from "./linked-boleto-versions";
 import { planFinancialInboxPaymentProjection } from "./payment-projection";
 import { maskPaymentBarcode } from "./parser";
 import { FINANCIAL_INBOX_RESOLUTION_VERSION, identifiedFinancialInboxResolution } from "./resolution-contract";
@@ -58,24 +59,37 @@ export async function recognizeExistingExpenseBoleto(params: RecognitionParams) 
       return { outcome: "message_conflict" } as const;
     }
     const hashes = storedInboxPdfHashes(message);
-    if (hashes.length > 1) return { outcome: "ambiguous_evidence" } as const;
-    const sha256 = hashes[0];
-    if (confirmation && confirmation.sha256 !== sha256) return { outcome: "document_conflict" } as const;
-    if (!sha256) return { outcome: "no_match" } as const;
-
     const files = storedInboxBoletoPdfs(message);
-    const incomingFile = files[0];
-    if (!incomingFile?.storagePath || new Set(files.map((file) => file.storagePath)).size !== 1
-      || !incomingFile.storagePath.startsWith(`financial-inbox/${workspaceId}/${message.id}/`)
-      || incomingFile.storagePath.includes("..")) return { outcome: "ambiguous_evidence" } as const;
+    if (hashes.length > 1) {
+      const assessment = assessLinkedBoletoVersions(message, files);
+      if (analysis && assessment === "needs_extraction") return { outcome: "needs_extraction" } as const;
+      if (assessment !== "equivalent" || hashes.includes(null)) return { outcome: "ambiguous_evidence" } as const;
+    }
+    const usableHashes = hashes.filter((hash): hash is string => hash !== null);
+    if (confirmation && !usableHashes.includes(confirmation.sha256)) return { outcome: "document_conflict" } as const;
+    if (!usableHashes.length) return { outcome: "no_match" } as const;
+    const archiveScope = "financial-inbox/" + workspaceId + "/" + message.id + "/";
+    if (files.some(file => !file.storagePath?.startsWith(archiveScope) || file.storagePath.includes(".."))
+      || (hashes.length === 1 && new Set(files.map(file => file.storagePath)).size !== 1)) {
+      return { outcome: "ambiguous_evidence" } as const;
+    }
     if (analysis) {
       const settings = await transaction.get(financialInboxSettingsReference(workspaceId));
       if (settings.get("mode") !== "document_identity") return { outcome: "manual_mode" } as const;
     }
-    const byHash = await transaction.get(candidateScope.where("sha256", "==", sha256).limit(2));
+    const byHash = usableHashes.length === 1
+      ? await transaction.get(candidateScope.where("sha256", "==", usableHashes[0]).limit(2))
+      : await transaction.get(candidateScope.where("sha256", "in", usableHashes).limit(2));
     if (byHash.size > 1) return { outcome: "ambiguous_evidence" } as const;
     const candidate = byHash.docs[0];
     if (!candidate) return { outcome: "no_match" } as const;
+    const sha256 = candidate.get("sha256");
+    if (confirmation && confirmation.sha256 !== sha256) return { outcome: "document_conflict" } as const;
+    const matchingFiles = files.filter(file => file.sha256 === sha256);
+    const incomingFile = matchingFiles[0];
+    if (!incomingFile?.storagePath || new Set(matchingFiles.map(file => file.storagePath)).size !== 1) {
+      return { outcome: "ambiguous_evidence" } as const;
+    }
     const incoming = await verifyArchivedBoletoPdf(incomingFile.storagePath, sha256);
     if (!incoming) return { outcome: "document_conflict" } as const;
 

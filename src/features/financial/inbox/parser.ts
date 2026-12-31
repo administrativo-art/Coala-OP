@@ -169,16 +169,23 @@ export function bankSlipAmountCents(value: string | null) {
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
 
-export function extractPaymentBarcode(value: string) {
+function paymentBarcodeCandidates(value: string) {
   const chunks = [...value.split(/\r?\n/), value];
-  const candidates = chunks.flatMap((chunk) => {
+  return chunks.flatMap((chunk) => {
     const labeled = chunk.match(/(?:linha\s+digit[aá]vel|c[oó]digo\s+de\s+barras|c[oó]d(?:igo)?\s+barra)\s*[:\-]?\s*([\d.\t -]{44,70})/i);
     const formattedBankSlip = chunk.match(/(?<!\d)(\d{5}\.\d{5}\s+\d{5}\.\d{6}\s+\d{5}\.\d{6}\s+\d\s+\d{14})(?!\d)/);
     const generic = Array.from(chunk.matchAll(/(?<!\d)([\d][\d.\t -]{42,68}[\d])(?!\d)/g))
       .filter((match) => !/chave\s+de\s+acesso\s*[:\-]?\s*$/i.test(chunk.slice(Math.max(0, (match.index ?? 0) - 40), match.index)));
     return [labeled?.[1], formattedBankSlip?.[1], ...generic.map((match) => match[1])];
   }).filter((candidate): candidate is string => Boolean(candidate));
-  for (const candidate of candidates) {
+}
+
+export function bankSlipLinesFromText(value: string) {
+  return [...new Set(paymentBarcodeCandidates(value).map(normalizedBankSlipLine).filter(line => line !== null))];
+}
+
+export function extractPaymentBarcode(value: string) {
+  for (const candidate of paymentBarcodeCandidates(value)) {
     const normalized = normalizePaymentBarcode(candidate);
     if (normalized) return normalized;
   }
