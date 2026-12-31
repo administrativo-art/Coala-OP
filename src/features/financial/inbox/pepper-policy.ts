@@ -19,7 +19,7 @@ const ruleSchema = z.object({
   supplierEntityId: id,
   senderDomain: z.string().toLowerCase().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/),
   supplierCnpj: cnpj,
-  customerAccount: z.string().regex(/^\d{4,40}$/),
+  customerAccount: z.string().regex(/^\d{4,40}$/).nullable(),
   payer: z.object({ entityId: id, cnpj, legalName: z.string().trim().min(3).max(140) }).strict(),
   accountPlanId: id,
   description: z.string().trim().min(3).max(140),
@@ -32,12 +32,33 @@ const ruleSchema = z.object({
     && new Set(rows.map(row => row.resultCenterId)).size === rows.length
     && rows.reduce((total, row) => total + row.percentageBasisPoints, 0) === 10_000)),
   allocationReviewCenterIds: z.array(id).min(2).max(20).optional(),
+  amountReview: z.object({
+    seriesKey: z.string().regex(/^[a-zA-Z0-9_:-]{1,180}$/),
+    fixedAccountPlanId: id,
+    variableAccountPlanId: id,
+    maxDifferenceCents: z.number().int().positive().max(100_000_000),
+    identityAnchor: z.object({
+      kind: z.enum(["unit_on_document", "contract_on_document", "payer_on_document"]),
+      text: z.string().trim().min(8).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N} ._/-]+$/u),
+    }).strict().optional(),
+    fixedChangeEvidence: z.object({
+      reference: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{2,79}$/),
+      competence: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+      fixedCents: z.number().int().positive().max(100_000_000),
+      messageId: id, fileId: id, sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    }).strict().optional(),
+  }).strict().optional(),
   maxAmountCents: z.number().int().positive().max(100_000_000),
   operations: z.array(z.enum(PEPPER_ACTIONS)).min(1).max(4),
   validFrom: z.string().refine(isValidFinancialDateIso),
   validUntil: z.string().refine(isValidFinancialDateIso),
   approvedBy: id,
 }).strict().refine(rule => rule.validFrom <= rule.validUntil
+  && (rule.customerAccount !== null || Boolean(rule.amountReview?.identityAnchor))
+  && (!rule.amountReview || (!rule.allocationReviewCenterIds && rule.operations.includes("reconcile_forecast")
+    && (rule.customerAccount !== null || rule.operations.length === 1)
+    && rule.amountReview.fixedAccountPlanId === rule.accountPlanId
+    && rule.amountReview.variableAccountPlanId !== rule.accountPlanId))
   && (!rule.allocationReviewCenterIds || (rule.apportionments.length === 0
     && rule.operations.length === 1 && rule.operations[0] === "create_expense"
     && new Set(rule.allocationReviewCenterIds).size === rule.allocationReviewCenterIds.length)));
@@ -57,14 +78,42 @@ export type PepperLinkedCheckpoint = {
   linkedAt: string;
   barcodeHash: string;
   confirmedSteps: string[];
+  provisionedAmountCents?: number;
 };
 const digits = (value: string | null | undefined) => value?.replace(/\D/g, "") ?? "";
+
+export function pepperAmountDocument(message: FinancialInboxMessage) {
+  const line = normalizePaymentBarcode(message.classification.barcode ?? "");
+  if (!line) return null;
+  const files = message.attachments.filter(file => file.archiveStatus === "stored" && file.contentType === "application/pdf"
+    && file.storagePath && file.sha256 && /^[a-f0-9]{64}$/i.test(file.sha256) && file.size > 0 && file.size <= 10 * 1024 * 1024
+    && file.storagePath.startsWith(`financial-inbox/${message.workspaceId}/${message.id}/`) && !file.storagePath.includes("..")
+    && file.destination?.kind !== "non_asset_invoice");
+  const proven = files.filter(file => normalizePaymentBarcode(file.extractedHints?.barcode ?? "") === line
+    && file.extractedHints?.amountCents === message.classification.amountCents && file.extractedHints?.dueDate === message.classification.dueDate
+    && digits(file.extractedHints?.supplierTaxId) === digits(message.classification.billingIdentity?.supplierTaxId)
+    && digits(file.extractedHints?.customerAccount) === digits(message.classification.billingIdentity?.customerAccount));
+  const deterministic = proven.length === 0 && files.length === 1 && !files[0]?.extractedHints && files[0]?.extractionStatus === "extracted";
+  const file = proven.length === 1 ? proven[0] : deterministic ? files[0] : null;
+  return file?.storagePath && file.sha256 ? { storagePath: file.storagePath, sha256: file.sha256,
+    text: file.extractedHints?.documentText ?? "", needsTextVerification: deterministic } : null;
+}
+
+export function pepperEvidenceText(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export function pepperAmountIdentityMatches(documentText: string, rule: PepperRule) {
+  if (rule.customerAccount !== null) return true;
+  const anchor = pepperEvidenceText(rule.amountReview?.identityAnchor?.text ?? "");
+  return anchor.length >= 8 && ` ${pepperEvidenceText(documentText)} `.includes(` ${anchor} `);
+}
 
 export function pepperCase(message: FinancialInboxMessage, today: string, rules: readonly PepperRule[]) {
   const classification = message.classification;
   const checkpoint = message.pepperLinkedCheckpoint;
   if (message.provider !== "resend" || message.triage?.kind === "noise" || classification.marketingLikely
-    || !classification.financeLikely || classification.documentType !== "charge"
+    || !classification.financeLikely || (classification.documentType !== "charge" && classification.documentType !== "utility_bill")
     || message.paymentRequestId || message.existingSettlement || message.existingBankPayment
     || message.resolution?.status === "archived" || message.resolution?.status === "discarded"
     || (message.resolution?.kind === "reminder" && !checkpoint) || message.resolution?.kind === "duplicate"
@@ -78,18 +127,19 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
   const customerAccount = digits(classification.billingIdentity?.customerAccount);
   if (!barcode || amountCents == null || !Number.isSafeInteger(amountCents) || amountCents <= 0
     || bankSlipAmountCents(barcode) !== amountCents || !isValidFinancialDateIso(dueDate) || dueDate < today
-    || !competence || !/^\d{4}-(0[1-9]|1[0-2])$/.test(competence)
-    || !message.attachments.some(attachment => attachment.archiveStatus === "stored"
+    || !competence || !/^\d{4}-(0[1-9]|1[0-2])$/.test(competence)) return null;
+  const provenArchive = message.attachments.some(attachment => attachment.archiveStatus === "stored"
       && attachment.sha256 && normalizePaymentBarcode(attachment.extractedHints?.barcode ?? "") === barcode
       && attachment.extractedHints?.amountCents === amountCents && attachment.extractedHints.dueDate === dueDate
       && digits(attachment.extractedHints.supplierTaxId) === supplierCnpj
-      && digits(attachment.extractedHints.customerAccount) === customerAccount)) return null;
+      && digits(attachment.extractedHints.customerAccount) === customerAccount);
 
   const existing = message.existingExpenseSuggestion;
   const forecast = message.provisionSuggestion;
   let action: PepperAction;
   let targetId: string | null = null;
   let installmentNumber: number | null = null;
+  let provisionedAmountCents = checkpoint?.provisionedAmountCents;
   if (message.linkedExpenseId && message.status === "linked") {
     if (checkpoint && (checkpoint.linkedAt !== message.updatedAt || checkpoint.expenseId !== message.linkedExpenseId
       || checkpoint.barcodeHash !== paymentBarcodeHash(barcode))) return null;
@@ -107,20 +157,36 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
     && digits(forecast.billingIdentity?.customerAccount) === customerAccount) {
     action = "reconcile_forecast";
     targetId = forecast.provisionExpenseId;
+  } else if (existing?.status === "not_found" && forecast?.status === "suggested"
+    && (forecast.confidence === "medium" || forecast.confidence === "high")
+    && forecast.provisionExpenseId && forecast.competence === competence && forecast.dueDate === dueDate
+    && typeof forecast.provisionedAmountCents === "number" && Number.isSafeInteger(forecast.provisionedAmountCents)
+    && forecast.provisionedAmountCents > 0 && forecast.provisionedAmountCents !== amountCents && supplierCnpj
+    && (!digits(forecast.billingIdentity?.supplierTaxId) || digits(forecast.billingIdentity?.supplierTaxId) === supplierCnpj)
+    && digits(forecast.billingIdentity?.customerAccount) === customerAccount) {
+    action = "reconcile_forecast";
+    targetId = forecast.provisionExpenseId;
+    provisionedAmountCents = forecast.provisionedAmountCents;
   } else if (existing?.status === "not_found" && forecast?.status === "not_found"
     && message.creationSuggestion?.status === "suggested" && !message.creationSuggestion.missingFields.length) {
     action = "create_expense";
   } else {
     return null;
   }
+  if (classification.documentType === "utility_bill" && provisionedAmountCents === undefined) return null;
+  if (!provenArchive && (provisionedAmountCents === undefined || !pepperAmountDocument(message)?.needsTextVerification)) return null;
 
   const rule = rules.find(item => message.senderAuthentication?.status === "pass"
     && item.senderDomain === message.senderDomain
-    && item.supplierCnpj === supplierCnpj && item.customerAccount === customerAccount
+    && (!message.unitId || message.unitId === item.unitId)
+    && item.supplierCnpj === supplierCnpj && (item.customerAccount ?? "") === customerAccount
     && today >= item.validFrom && today <= item.validUntil && amountCents <= item.maxAmountCents
     && item.operations.includes(checkpoint?.action ?? action)
+    && (item.customerAccount !== null || provisionedAmountCents !== undefined)
+    && (provisionedAmountCents === undefined || (item.amountReview
+      && Math.abs(amountCents - provisionedAmountCents) <= item.amountReview.maxDifferenceCents))
     && (!checkpoint || checkpoint.ruleFingerprint === pepperRuleFingerprint(item))) ?? null;
-  return { action, targetId, installmentNumber, barcode, amountCents, dueDate, competence, rule, checkpoint };
+  return { action, targetId, installmentNumber, barcode, amountCents, dueDate, competence, rule, checkpoint, provisionedAmountCents };
 }
 
 export type PepperCase = NonNullable<ReturnType<typeof pepperCase>>;
