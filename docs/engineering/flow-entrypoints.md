@@ -977,7 +977,7 @@ Nenhuma string de API encontrada no percurso estático; investigar chamadas indi
 
 Páginas: [`src/app/dashboard/hr/recruitment/integration/page.tsx`](../../src/app/dashboard/hr/recruitment/integration/page.tsx).
 
-Arquivos locais percorridos: 52.
+Arquivos locais percorridos: 54.
 
 Chamadas candidatas encontradas:
 
@@ -1635,7 +1635,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/hr/recruitment/page.tsx`](../../src/app/dashboard/hr/recruitment/page.tsx), [`src/app/dashboard/hr/recruitment/talents/page.tsx`](../../src/app/dashboard/hr/recruitment/talents/page.tsx).
 
-Arquivos locais percorridos: 54.
+Arquivos locais percorridos: 56.
 
 Chamadas candidatas encontradas:
 
@@ -1764,7 +1764,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx), [`src/app/dashboard/settings/units/page.tsx`](../../src/app/dashboard/settings/units/page.tsx).
 
-Arquivos locais percorridos: 274.
+Arquivos locais percorridos: 276.
 
 Chamadas candidatas encontradas:
 
