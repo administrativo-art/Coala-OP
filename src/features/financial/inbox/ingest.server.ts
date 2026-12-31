@@ -3,6 +3,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
 import { classifyFinancialEmail, extractEmailAddress } from "./parser";
+import { resendSenderMailbox } from "./resend-mailbox";
 import {
   buildFinancialInboxSearchTerms,
   FINANCIAL_INBOX_SEARCH_INDEX_VERSION,
@@ -191,10 +192,12 @@ export async function ingestFinancialEmail(params: {
   if (existing.exists) return { id: documentId, duplicate: true };
 
   const received = params.received ?? await retrieveReceivedEmail(params.emailId, params.apiKey);
+  if (received.id !== params.emailId) throw new Error("O Resend não confirmou a identidade do e-mail recebido.");
   const from = String(received.from || "Remetente não informado");
-  const fromAddress = extractEmailAddress(from);
-  const senderDomain = fromAddress?.split("@")[1] ?? null;
-  const senderAuthentication = financialInboxSenderAuthentication(received.authentication?.dmarc, senderDomain);
+  const mailbox = resendSenderMailbox(received.from);
+  const fromAddress = mailbox?.address ?? extractEmailAddress(from);
+  const senderDomain = mailbox?.domain ?? fromAddress?.split("@")[1] ?? null;
+  const senderAuthentication = financialInboxSenderAuthentication(received.authentication?.dmarc, mailbox?.domain ?? null);
   const subject = String(received.subject || "Sem assunto").trim().slice(0, 500);
   const parsed = classifyFinancialEmail({ subject, text: received.text, html: received.html, senderDomain });
   // Claim before the first Storage write: a concurrent webhook that read an absent message

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { classifyFinancialEmail } from "../../src/features/financial/inbox/parser";
 import { financialInboxSenderAuthentication, hasVerifiedInboxSender, shouldAttemptFinancialInboxDocumentAi, triageFinancialInboxMessage, validatedTrustedInboxSuppliers } from "../../src/features/financial/inbox/triage-policy";
+import { resendSenderMailbox } from "../../src/features/financial/inbox/resend-mailbox";
 import { shouldUseFinancialDocumentAi } from "../../src/features/financial/inbox/document-ai-policy";
 import { disabledInboxBankAutomationPolicy, inboxBankAutomationGuard } from "../../src/features/financial/inbox/automation-policy";
 import type { FinancialInboxAttachment } from "../../src/features/financial/inbox/types";
@@ -53,6 +54,15 @@ test("somente a avaliação DMARC da Resend autentica o domínio", () => {
   for (const unavailable of [null, undefined, "gray", "processing_failed", "unknown", "dmarc=pass"]) {
     assert.equal(financialInboxSenderAuthentication(unavailable, domain).status, "unknown");
   }
+});
+
+test("DMARC se refere à caixa postal única e não ao nome apresentado", () => {
+  assert.deepEqual(resendSenderMailbox('"Financeiro <apelido@another.example>" <Billing@Example.com>'),
+    { address: "billing@example.com", domain: "example.com" });
+  assert.deepEqual(resendSenderMailbox("billing@example.com"), { address: "billing@example.com", domain: "example.com" });
+  assert.equal(resendSenderMailbox("billing@example.com, alias@another.example"), null);
+  assert.equal(resendSenderMailbox("Equipe: billing@example.com;"), null);
+  assert.equal(resendSenderMailbox("billing@example.com\r\nFrom: alias@another.example"), null);
 });
 
 test("automação ao Inter permanece bloqueada mesmo com política completa", () => {

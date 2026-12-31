@@ -183,7 +183,7 @@ test("recepção concorrente exige claim antes do arquivo e callback repetido é
   const bucket = getStorage(adminApp).bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
   t.after(async () => { const events = await message.collection("events").get(); await Promise.all(events.docs.map((entry) => entry.ref.delete())); await message.delete(); await claim.delete(); await bucket.file(rawPath).delete({ ignoreNotFound: true }); });
   const rawUrl = `https://resend.com/synthetic/${emailId}`;
-  const input = { eventId: `event-${emailId}`, eventAt: "2026-11-03T00:00:00.000Z", emailId, apiKey: "synthetic", received: { from: "newsletter@example.com", to: ["financeiro@example.com"], subject: "Promoção da semana", text: "Oferta comercial sem cobrança", attachments: [], raw: { download_url: rawUrl } } };
+  const input = { eventId: `event-${emailId}`, eventAt: "2026-11-03T00:00:00.000Z", emailId, apiKey: "synthetic", received: { id: emailId, authentication: { dmarc: "pass" }, from: "newsletter@example.com", to: ["financeiro@example.com"], subject: "Promoção da semana", text: "Oferta comercial sem cobrança", attachments: [], raw: { download_url: rawUrl } } };
   const priorFetch = globalThis.fetch;
   let enterDownload, releaseDownload;
   const entered = new Promise((resolve) => { enterDownload = resolve; });
@@ -191,6 +191,8 @@ test("recepção concorrente exige claim antes do arquivo e callback repetido é
   globalThis.fetch = (url, options) => String(url) === rawUrl ? (enterDownload(), gate.then(() => new Response(Buffer.from("From: newsletter@example.com\r\nSubject: Promoção\r\n\r\nOferta")))) : priorFetch(url, options);
   let first;
   try {
+    await assert.rejects(ingestFinancialEmail({ ...input, received: { ...input.received, id: "different-id" } }), /identidade do e-mail/);
+    assert.equal((await claim.get()).exists, false);
     const original = ingestFinancialEmail(input);
     await entered;
     await assert.rejects(ingestFinancialEmail(input), /aguarda conclusão ou reconciliação/);
@@ -200,6 +202,9 @@ test("recepção concorrente exige claim antes do arquivo e callback repetido é
   } finally { releaseDownload(); globalThis.fetch = priorFetch; }
   assert.equal(first.duplicate, false);
   assert.equal((await claim.get()).get("state"), "completed");
+  assert.deepEqual((await message.get()).get("senderAuthentication"), {
+    status: "pass", method: "dmarc", authenticatedDomain: "example.com", source: "resend",
+  });
   assert.equal((await ingestFinancialEmail(input)).duplicate, true);
 });
 
@@ -239,12 +244,20 @@ test("revalida o remetente legado pela Resend sem efeitos na cobrança", async (
   };
   let response = { ...provided, id: "other-message" };
   let requests = 0;
+  let finishDelayed;
+  let replyDelayed;
   const originalFetch = globalThis.fetch;
   t.mock.method(globalThis, "fetch", (url, options) => {
     if (String(url) !== "https://api.resend.com/emails/receiving/" + id + "?html_format=cid") {
       return originalFetch(url, options);
     }
     requests += 1;
+    if (response === null) {
+      return new Promise((resolve) => {
+        finishDelayed = resolve;
+        replyDelayed();
+      });
+    }
     return Promise.resolve(Response.json(response));
   });
 
@@ -262,14 +275,18 @@ test("revalida o remetente legado pela Resend sem efeitos na cobrança", async (
   });
 
   await source.set(legacy);
+  response = null;
+  const awaitingProvider = new Promise((resolve) => { replyDelayed = resolve; });
+  const concurrent = revalidateFinancialInboxSender(id, "coala");
+  await awaitingProvider;
   response = { ...provided, authentication: { dmarc: "gray" } };
   await revalidateFinancialInboxSender(id, "coala");
   const inconclusive = await source.get();
   assert.equal(inconclusive.get("senderAuthentication.status"), "unknown");
   await revalidateFinancialInboxSender(id, "coala");
   assert.ok(inconclusive.updateTime.isEqual((await source.get()).updateTime));
-  response = provided;
-  await revalidateFinancialInboxSender(id, "coala");
+  finishDelayed(Response.json(provided));
+  await concurrent;
   const confirmed = (await source.get()).data();
   assert.deepEqual(confirmed, {
     ...legacy,
@@ -289,7 +306,7 @@ test("gravação incerta de anexo segura claim, espera anexos paralelos e exige 
   const bucket = getStorage(adminApp).bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
   t.after(async () => { const [objects] = await bucket.getFiles({ prefix: `${base}/`, autoPaginate: false, maxResults: 20 }); await Promise.all(objects.map((object) => object.delete({ ignoreNotFound: true }))); const events = await message.collection("events").get(); await Promise.all(events.docs.map((entry) => entry.ref.delete())); await message.delete(); await claim.delete(); });
   const attachments = [0, 1].map((index) => ({ id: `file${index}`, filename: `anexo${index}.pdf`, content_type: "application/pdf", size: 12 }));
-  const input = { eventId: `event-${emailId}`, eventAt: "2026-11-03T00:00:00.000Z", emailId, apiKey: "synthetic", received: { from: "newsletter@example.com", to: ["financeiro@example.com"], subject: "Promoção da semana", text: "Oferta comercial", attachments } };
+  const input = { eventId: `event-${emailId}`, eventAt: "2026-11-03T00:00:00.000Z", emailId, apiKey: "synthetic", received: { id: emailId, from: "newsletter@example.com", to: ["financeiro@example.com"], subject: "Promoção da semana", text: "Oferta comercial", attachments } };
   const priorFetch = globalThis.fetch;
   globalThis.fetch = (url, options) => {
     const value = String(url);

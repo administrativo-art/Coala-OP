@@ -31,6 +31,9 @@ test("a cobrança vinculada exige regra e cruza o boleto arquivado com o valor e
   assert.equal(pepperCase(linked, "2027-01-06", rules), null);
   assert.equal(pepperCase(linked, today, [{ ...rule, customerAccount: "654321" }])?.rule, null);
   assert.equal(pepperCase({ ...linked, senderAuthentication: undefined }, today, rules)?.rule, null);
+  const anotherUnit = { ...rule, id: "another", unitId: "another-unit" };
+  assert.equal(pepperCase(linked, today, [rule, anotherUnit])?.rule, null);
+  assert.equal(pepperCase({ ...linked, unitId: "unit" }, today, [rule, anotherUnit])?.rule?.id, rule.id);
 });
 
 test("a regra recusa duplicidade e rateio que não soma 100%", () => {

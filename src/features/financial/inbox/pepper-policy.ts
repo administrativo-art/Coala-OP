@@ -177,8 +177,7 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
   if (classification.documentType === "utility_bill" && provisionedAmountCents === undefined) return null;
   if (!provenArchive && (provisionedAmountCents === undefined || !pepperAmountDocument(message)?.needsTextVerification)) return null;
 
-  const rule = rules.find(item => hasVerifiedInboxSender(message)
-    && item.senderDomain === message.senderDomain
+  const matchingRules = hasVerifiedInboxSender(message) ? rules.filter(item => item.senderDomain === message.senderDomain
     && (!message.unitId || message.unitId === item.unitId)
     && item.supplierCnpj === supplierCnpj && (item.customerAccount ?? "") === customerAccount
     && today >= item.validFrom && today <= item.validUntil && amountCents <= item.maxAmountCents
@@ -186,7 +185,8 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
     && (item.customerAccount !== null || provisionedAmountCents !== undefined)
     && (provisionedAmountCents === undefined || (item.amountReview
       && Math.abs(amountCents - provisionedAmountCents) <= item.amountReview.maxDifferenceCents))
-    && (!checkpoint || checkpoint.ruleFingerprint === pepperRuleFingerprint(item))) ?? null;
+    && (!checkpoint || checkpoint.ruleFingerprint === pepperRuleFingerprint(item))) : [];
+  const rule = matchingRules.length === 1 ? matchingRules[0]! : null;
   return { action, targetId, installmentNumber, barcode, amountCents, dueDate, competence, rule, checkpoint, provisionedAmountCents };
 }
 
