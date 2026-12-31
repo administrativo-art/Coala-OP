@@ -65,6 +65,18 @@ test("a revisão de valor seleciona um único PDF da cobrança com a mesma evid�
   assert.equal(pepperAmountDocument({ ...message, attachments: [pdf, pdf] }), null);
   assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, storagePath: pdf.storagePath.replace("/workspace/", "/other/") }] }), null);
   assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, extractedHints: { ...pdf.extractedHints!, amountCents: 123 } }] }), null);
+  const linkedPdf = { ...pdf, sourceType: "link" as const, sourceFingerprint: "e".repeat(64),
+    storagePath: "financial-inbox/workspace/charge/linked/boleto.pdf", extractionStatus: "extracted" as const,
+    extractedHints: { ...pdf.extractedHints!, documentText: barcode, confidence: "high" as const } };
+  const updatedPdf = { ...linkedPdf, sha256: "a".repeat(64),
+    storagePath: "financial-inbox/workspace/charge/linked/boleto-v2.pdf" };
+  assert.deepEqual(pepperAmountDocument({ ...message, attachments: [linkedPdf, updatedPdf] }), {
+    storagePath: linkedPdf.storagePath, sha256: linkedPdf.sha256, text: barcode, needsTextVerification: false,
+  });
+  const conflict = { ...updatedPdf, extractedHints: { ...updatedPdf.extractedHints, dueDate: "2027-01-06" } };
+  assert.equal(pepperAmountDocument({ ...message, attachments: [linkedPdf, conflict] }), null);
+  assert.equal(pepperCase({ ...message, attachments: [linkedPdf, updatedPdf] }, today, [rule])?.action, "prepare_linked");
+  assert.equal(pepperCase({ ...message, attachments: [linkedPdf, conflict] }, today, [rule]), null);
 });
 
 test("a série sem conta exige uma referência inequívoca do documento", () => {
