@@ -1,4 +1,5 @@
 import { invalidateAccountantFormVersion } from '@/features/hr/accountant/form-version';
+import { releaseCopiedAnswers } from '@/features/hr/accountant/person-data';
 import { accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
 import { ONBOARDING_REJECTION_REASONS } from '@/lib/hr/employee-document-options';
 import { onboardingDocumentsToReturn } from '@/lib/hr/onboarding-public-link';
@@ -16,32 +17,6 @@ function record(value: unknown): Record<string, unknown> {
 /** O pacote já saiu para o contador: o registro do envio vale mais que o status, que volta ao corrigir o formulário. */
 export function accountantPackageSent(process: Pick<AccountantProcess, 'accountantWorkflow' | 'accountantTokenHash'>) {
   return Boolean(process.accountantTokenHash) || Boolean(record(record(process.accountantWorkflow).email).sentAt);
-}
-
-const ANSWER_COPIES = [
-  ['employeeName', 'fullName'],
-  ['employeeCpf', 'cpf'],
-  ['maritalStatus', 'maritalStatus'],
-  ['educationLevel', 'educationLevel'],
-] as const;
-
-/**
- * O formulário guarda cópias das respostas da pessoa, que venceriam a correção que ela ainda vai fazer.
- * O que é cópia é limpo (volta a ler a resposta); o que o RH escreveu diferente fica.
- */
-function releaseCopiedAnswers(formData: unknown, answers: unknown) {
-  const stored = record(formData);
-  const source = record(answers);
-  const comparable = (key: string, value: unknown) => {
-    const text = typeof value === 'string' ? value.trim() : '';
-    return key === 'employeeCpf' ? text.replace(/\D/g, '') : text.toLocaleLowerCase('pt-BR');
-  };
-  const released = ANSWER_COPIES.filter(([key, answerKey]) => {
-    const value = comparable(key, stored[key]);
-    return value && value === comparable(key, source[answerKey]);
-  });
-  // O Firestore mescla mapas: omitir a chave não apaga, por isso vai null.
-  return { ...stored, ...Object.fromEntries(released.map(([key]) => [key, null])) };
 }
 
 /**

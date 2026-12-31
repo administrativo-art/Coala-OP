@@ -149,6 +149,19 @@ test('RH devolve um documento na etapa do contador e o processo volta depois de 
   await page.getByRole('button', { name: 'Ver dados' }).click();
   await expect(page.getByText('Clique no dado que estiver errado para corrigir.')).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/5-contador-dados.png`, fullPage: true });
+
+  // Nome corrigido aqui vale no cadastro da pessoa, não só no formulário.
+  await page.getByRole('button', { name: /Nome da candidata/ }).click();
+  await expect(page.getByText('Salvar também corrige o cadastro da pessoa.', { exact: false })).toBeVisible();
+  await page.getByRole('textbox', { name: /Nome da candidata/ }).fill('Pessoa Corrigida no Contador');
+  if (shots) await page.screenshot({ path: `${shots}/5b-contador-nome.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Salvar correção' }).click();
+  await expect.poll(async () => (await reference.get()).get('publicFormAnswers.fullName'), { timeout: 300_000 }).toBe('Pessoa Corrigida no Contador');
+  const corrected = (await reference.get()).data()!;
+  expect(corrected.candidateName).toBe('Pessoa Corrigida no Contador');
+  expect(corrected.publicFormRevision).toBe(2);
+  expect(corrected.publicFormAnswers.cpf).toBe('000.000.000-00');
+  expect((await reference.collection('audit').where('action', '==', 'PERSON_DATA_CORRECTED').get()).docs[0]?.get('fieldIds')).toEqual(['fullName']);
   await page.getByRole('button', { name: 'PIS / NIS', exact: true }).click();
   await page.getByRole('button', { name: 'Este documento está errado' }).click();
   await page.getByRole('button', { name: 'Documento ilegível ou cortado' }).click();
