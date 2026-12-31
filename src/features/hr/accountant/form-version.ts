@@ -1,7 +1,8 @@
 export type AccountantFormStaleReason =
   | 'monthly_salary_changed'
   | 'expected_admission_date_changed'
-  | 'reviewed_form_data_changed';
+  | 'reviewed_form_data_changed'
+  | 'candidate_document_returned';
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)

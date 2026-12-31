@@ -11,6 +11,10 @@ import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { getStorage } from 'firebase-admin/storage';
 
+import { AccountantPackageFileError, buildAccountantPackagePdf } from '@/features/hr/accountant/package-pdf.server';
+import { accountantPackageSources } from '@/features/hr/accountant/package-sources';
+import { parseReviewedFormData, REVIEWED_FORM_FIELDS } from '@/features/hr/accountant/reviewed-form-data';
+import { accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
 import { accountantAdmissionEmailContent, renderAccountantAdmissionEmail } from '@/features/hr/accountant/emails';
 import {
   prepareAccountantRegistryUpload,
@@ -27,7 +31,6 @@ import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
 import { AppError } from '@/lib/observability';
 import { invalidateAccountantFormVersion } from '@/features/hr/accountant/form-version';
-import { maritalStatusIsInformed } from '@/features/hr/onboarding/marital-status';
 import { applyOnboardingSignatureMode, normalizeOnboardingStages } from '@/lib/recruitment-onboarding';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
 import { resolveCompanyProcessContact } from '@/lib/company/company-process-contact.server';
@@ -38,18 +41,6 @@ export const dynamic = 'force-dynamic';
 
 const PUBLIC_URL = process.env.NEXT_PUBLIC_RECRUITMENT_URL?.trim() || 'https://vagas.coalashakes.com';
 const MAX_EMAIL_ATTACHMENTS_BYTES = 35 * 1024 * 1024;
-const REVIEWED_FORM_FIELDS = [
-  ['companyName', 'Empresa contratante', 180],
-  ['employerCnpj', 'CNPJ da empresa', 30],
-  ['employeeName', 'Nome da candidata', 180],
-  ['maritalStatus', 'Estado civil', 80],
-  ['employeeCpf', 'CPF da candidata', 30],
-  ['educationLevel', 'Escolaridade', 120],
-  ['jobFunction', 'Função', 180],
-  ['probationContract', 'Contrato de experiência', 120],
-  ['weeklyRest', 'Descanso semanal', 120],
-  ['workSchedule', 'Jornada de trabalho', 400],
-] as const;
 
 function text(value: unknown, max = 500) { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
 function email(value: unknown) { const normalized = text(value, 320).toLowerCase(); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ? normalized : ''; }
@@ -102,25 +93,6 @@ function configuredMonthlySalary(process: Record<string, unknown>, workflow: Rec
   return numeric(process.monthlySalary) ?? numeric(record(workflow.formData).monthlySalary);
 }
 
-function parseReviewedFormData(value: unknown) {
-  const source = record(value);
-  const data: Record<string, string> = {};
-  for (const [key, label, max] of REVIEWED_FORM_FIELDS) {
-    const normalized = text(source[key], max);
-    if (!normalized) return { error: `Preencha o campo “${label}”.`, data: null };
-    data[key] = normalized;
-  }
-  if (!maritalStatusIsInformed(data.maritalStatus)) {
-    return { error: 'Confirme o campo “Estado civil”.', data: null };
-  }
-  const cleanCnpj = CnpjValidator.clean(data.employerCnpj);
-  if (!CnpjValidator.validate(cleanCnpj).valid) {
-    return { error: 'Informe um CNPJ válido para a empresa contratante.', data: null };
-  }
-  data.employerCnpj = cleanCnpj;
-  return { error: null, data };
-}
-
 type RouteContext = { params: Promise<{ id: string }> };
 const readContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.accountant.read", version: 1, surface: { method: "GET", path: "/api/hr/onboarding/[id]/accountant-workflow" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "accountant-view" }, resourceScope: { kind: "custom", strategy: "onboarding-process-workspace-unit" }, input: { kind: "none" }, effects: { mode: "read", audit: "none" }, errorExposure: "sanitized" });
 const actionContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.accountant.act", version: 1, surface: { method: "POST", path: "/api/hr/onboarding/[id]/accountant-workflow" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "accountant-manage" }, resourceScope: { kind: "custom", strategy: "onboarding-process-workspace-unit" }, input: { kind: "none" }, effects: { mode: "external", audit: "none" }, errorExposure: "sanitized" });
@@ -141,7 +113,7 @@ const updateEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext,
 const readEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, undefined, FirebaseFirestore.DocumentSnapshot>(readContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.view').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined, ...processScope });
 const actionEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, undefined, FirebaseFirestore.DocumentSnapshot>(actionContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.manage').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined, ...processScope });
 
-export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer }, async ({ request, routeContext: context, security: { resource: snapshot } }) => {
+export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer }, async ({ request, routeContext: context, security: { actor: access, resource: snapshot } }) => {
   const { id } = await context.params;
   if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
   const process = snapshot.data() ?? {}; const workflow = record(process.accountantWorkflow);
@@ -151,13 +123,45 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
     if (!form) return NextResponse.json({ error: 'Formulário do contador não encontrado.' }, { status: 404 });
     return fileResponse(text(form.storagePath, 1500), text(form.fileName, 300) || 'formulario-contador.pdf', 'application/pdf');
   }
+  if (asset === 'package') {
+    // O pacote leva o ASO junto: quem não pode abrir o ASO não monta o PDF.
+    if (!hasFormalizationPermission(access.permissions, 'aso.view', access.isDefaultAdmin)) {
+      throw new AppError({ code: 'ACCOUNTANT_PACKAGE_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para abrir o ASO, que faz parte do pacote.', httpStatus: 403 });
+    }
+    if (!hasFormalizationPermission(access.permissions, 'documents.view', access.isDefaultAdmin)) {
+      throw new AppError({ code: 'ACCOUNTANT_PACKAGE_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para abrir os documentos, que fazem parte do pacote.', httpStatus: 403 });
+    }
+    const form = await latestForm(id, workflow);
+    const aso = record(record(process.asoWorkflow).asoDocument);
+    if (!form || workflow.latestFormRequiresRegeneration === true) throw new AppError({ code: 'ACCOUNTANT_PACKAGE_NOT_READY', kind: 'CONFLICT', safeMessage: 'Gere o formulário atualizado antes de montar o PDF.', httpStatus: 409 });
+    if (!text(aso.storagePath, 1500) || text(aso.status) !== 'approved') throw new AppError({ code: 'ACCOUNTANT_PACKAGE_NOT_READY', kind: 'CONFLICT', safeMessage: 'O ASO ainda não foi aprovado.', httpStatus: 409 });
+    const documents = Array.isArray(process.documents) ? process.documents as OnboardingDocument[] : [];
+    const selectedDocumentIds = (request.nextUrl.searchParams.get('ids') ?? '').split(',').map((value) => text(value, 180)).filter(Boolean).slice(0, 120);
+    const candidateDocuments = candidateDocumentsForAccountant(documents, selectedDocumentIds, process.publicFormAnswers);
+    await Promise.all(candidateDocuments.map(document => assertOnboardingAttachmentScope(id, process, document, firebaseClientConfig.storageBucket)));
+    const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
+    const sources = accountantPackageSources({ formStoragePath: form.storagePath, aso, documents: candidateDocuments });
+    const files = await Promise.all(sources.map(async (source) => {
+      const [bytes] = await bucket.file(source.storagePath).download();
+      return { label: source.label, mimeType: source.mimeType, bytes };
+    }));
+    if (files.reduce((total, file) => total + file.bytes.length, 0) > MAX_EMAIL_ATTACHMENTS_BYTES) throw new AppError({ code: 'ACCOUNTANT_PACKAGE_TOO_LARGE', kind: 'VALIDATION', safeMessage: 'Os arquivos ultrapassam 35 MB. Abra um por vez.', httpStatus: 413 });
+    try {
+      const merged = await buildAccountantPackagePdf(files);
+      return new NextResponse(new Uint8Array(merged), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="pacote-admissional.pdf"`, 'Cache-Control': 'private, no-store' } });
+    } catch (error) {
+      if (error instanceof AccountantPackageFileError) throw new AppError({ code: 'ACCOUNTANT_PACKAGE_FILE_INVALID', kind: 'VALIDATION', safeMessage: error.safeMessage, httpStatus: 422 });
+      throw error;
+    }
+  }
   if (asset === 'registry') {
     const registry = record(workflow.registryDocument);
     if (!text(registry.storagePath, 1500)) return NextResponse.json({ error: 'Ficha de registro ainda não recebida.' }, { status: 404 });
     return fileResponse(text(registry.storagePath, 1500), text(registry.fileName, 300) || 'ficha-registro.pdf', 'application/pdf');
   }
   const events = await snapshot.ref.collection('accountantEvents').orderBy('at', 'desc').limit(50).get();
-  return NextResponse.json({ workflow, events: events.docs.map((document) => ({ id: document.id, ...document.data() })) });
+  // O histórico só mostra o que aconteceu e quando; salário, e-mail e IP ficam no servidor.
+  return NextResponse.json({ events: events.docs.map((document) => ({ id: document.id, type: document.get('type'), at: document.get('at') })) });
 });
 
 export const POST = secureRoute({ contract: actionContract, enforcer: actionEnforcer }, async ({ request, routeContext: context, security: { actor: access, resource: snapshot } }) => {
@@ -294,7 +298,7 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
     if (!parsed.data) return NextResponse.json({ error: parsed.error }, { status: 400 });
     const currentFormData = record(workflow.formData);
     const changedFields = REVIEWED_FORM_FIELDS
-      .filter(([key, , max]) => text(currentFormData[key], max) !== parsed.data?.[key])
+      .filter(([key, , max]) => parsed.data[key] !== undefined && text(currentFormData[key], max) !== parsed.data[key])
       .map(([key]) => key);
     if (!changedFields.length) return NextResponse.json({ ok: true, unchanged: true });
     const invalidatedWorkflow = invalidateAccountantFormVersion(workflow, 'reviewed_form_data_changed', now);
@@ -410,11 +414,7 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
     const candidateDocuments = candidateDocumentsForAccountant(documents, selectedDocumentIds, process.publicFormAnswers);
     await Promise.all(candidateDocuments.map(document => assertOnboardingAttachmentScope(id, process, document, firebaseClientConfig.storageBucket)));
     const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
-    const sourceFiles = [
-      { label: 'Formulário de admissão para a contabilidade', storagePath: text(form.storagePath, 1500), mimeType: 'application/pdf' },
-      { label: 'ASO admissional finalizado', storagePath: text(aso.storagePath, 1500), mimeType: text(aso.mimeType, 100) || 'application/pdf' },
-      ...candidateDocuments.map((document) => ({ label: document.label, storagePath: text(document.filePath, 1500), mimeType: '' })),
-    ];
+    const sourceFiles = accountantPackageSources({ formStoragePath: form.storagePath, aso, documents: candidateDocuments });
     const attachments = await Promise.all(sourceFiles.map(async (source, index) => {
       const file = bucket.file(source.storagePath); const [[contents], [metadata]] = await Promise.all([file.download(), file.getMetadata()]);
       const mimeType = source.mimeType || String(metadata.contentType || 'application/octet-stream');
@@ -431,8 +431,17 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
     const communicationId = `accountant_admission_${id}_${form.id}`;
     const communicationRef = hrDbAdmin.collection('emailCommunications').doc(communicationId);
     const attachmentManifest = attachments.map(({ label, filename, contentType, size, hashSha256 }) => ({ label, filename, contentType, size, hashSha256 }));
-    await communicationRef.set({ onboardingId: id, event: 'accountant_admission_request', category: 'accountant_admission_request', recipient, subject: emailContent.subject, status: 'pending', generatedDocumentId: form.id, selectedDocumentIds, attachmentCount: attachments.length, attachmentManifest, createdAt: now, updatedAt: now }, { merge: true });
+    // Reserva o envio: quem devolver um documento ou enviar ao mesmo tempo é recusado.
+    await hrDbAdmin.runTransaction(async (tx) => {
+      const current = await tx.get(processRef);
+      if (!current.updateTime || !snapshot.updateTime?.isEqual(current.updateTime)
+        || accountantSendInProgress(current.get('accountantWorkflow'), Date.now())) {
+        throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de enviar.' });
+      }
+      tx.set(processRef, { accountantWorkflow: { emailSending: { formId: form.id, at: new Date().toISOString() } } }, { merge: true });
+    });
     try {
+      await communicationRef.set({ onboardingId: id, event: 'accountant_admission_request', category: 'accountant_admission_request', recipient, subject: emailContent.subject, status: 'pending', generatedDocumentId: form.id, selectedDocumentIds, attachmentCount: attachments.length, attachmentManifest, createdAt: now, updatedAt: now }, { merge: true });
       const result = await sendEmail({
         from: EMAIL_SENDERS.formalization, to: recipient, subject: emailContent.subject,
         html: renderAccountantAdmissionEmail({
@@ -450,13 +459,16 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
       });
       await Promise.all([
         communicationRef.set({ status: 'accepted', providerId: result.id, acceptedAt: now, updatedAt: now }, { merge: true }),
-        processRef.set({ accountantTokenHash: uploadToken.hash, accountantTokenExpiresAt: accountantTokenExpiresAt(30), accountantWorkflow: { ...workflow, selectedDocumentIds, status: 'email_sent', email: { recipient, communicationId, providerId: result.id, status: 'accepted', sentAt: now }, package: { attachmentCount: attachments.length, attachmentLabels: attachments.map((attachment) => attachment.label), selectedDocumentIds, automaticDocumentIds: candidateDocuments.filter((document) => !selectedDocumentIds.includes(document.id)).map((document) => document.id), attachmentManifest, totalBytes: totalSize, sentAt: now }, updatedAt: now }, updatedAt: now }, { merge: true }),
+        processRef.set({ accountantTokenHash: uploadToken.hash, accountantTokenExpiresAt: accountantTokenExpiresAt(30), accountantWorkflow: { emailSending: null, selectedDocumentIds, status: 'email_sent', email: { recipient, communicationId, providerId: result.id, status: 'accepted', sentAt: now }, package: { attachmentCount: attachments.length, attachmentLabels: attachments.map((attachment) => attachment.label), selectedDocumentIds, automaticDocumentIds: candidateDocuments.filter((document) => !selectedDocumentIds.includes(document.id)).map((document) => document.id), attachmentManifest, totalBytes: totalSize, sentAt: now }, updatedAt: now }, updatedAt: now }, { merge: true }),
         addEvent(id, 'ACCOUNTANT_EMAIL_SENT', access, { recipient, providerId: result.id, documentId: form.id, selectedDocumentIds, attachmentCount: attachments.length }),
       ]);
       return NextResponse.json({ ok: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Falha no envio.';
-      await communicationRef.set({ status: 'failed', lastError: message, updatedAt: now }, { merge: true });
+      await Promise.all([
+        communicationRef.set({ status: 'failed', lastError: message, updatedAt: now }, { merge: true }),
+        processRef.set({ accountantWorkflow: { emailSending: null } }, { merge: true }),
+      ]);
       return NextResponse.json({ error: message }, { status: 502 });
     }
   }
