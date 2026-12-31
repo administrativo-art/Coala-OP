@@ -28,7 +28,7 @@ export function vacationQueryWindow(year: number, month: number) {
 }
 
 function isValidISODate(value: string | undefined): value is string {
-  if (!value || !ISO_DATE_PATTERN.test(value)) return false;
+  if (typeof value !== 'string' || !ISO_DATE_PATTERN.test(value)) return false;
 
   const [year, month, day] = value.split('-').map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
@@ -37,9 +37,9 @@ function isValidISODate(value: string | undefined): value is string {
     && date.getUTCDate() === day;
 }
 
-export function isApprovedVacationPeriod(
-  vacation: DPVacationRecord,
-): vacation is DPVacationRecord & { startDate: string; endDate: string } {
+export function isApprovedVacationPeriod<T extends Pick<DPVacationRecord, 'status' | 'recordType' | 'startDate' | 'endDate'>>(
+  vacation: T,
+): vacation is T & { startDate: string; endDate: string } {
   return vacation.status === 'APPROVED'
     && vacation.recordType === 'gozo'
     && isValidISODate(vacation.startDate)
