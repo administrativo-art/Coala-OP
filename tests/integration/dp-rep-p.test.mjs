@@ -166,10 +166,69 @@ test('ARP atribui NSR atomicamente, faz replay sem duplicar e exporta o mesmo or
     const mobileLocation = { captureId: 'capture-mobile', status: 'captured', capturedAt: '2026-10-18T11:15:40.000Z',
       latitude: -1.4558, longitude: -48.4902, accuracyMeters: 12, elapsedMs: 420 };
     const deniedLocation = { captureId: 'capture-browser', status: 'denied', elapsedMs: 15 };
-    const [first, second] = await Promise.all([
-      recordOwnRepPMarking(context, { attemptId: 'attempt-1', workDate: '2026-10-18', executionUnitId, channel: 'mobile', locationAttempt: mobileLocation }, dependencies),
+    const recoveredRequest = { attemptId: 'attempt-1', workDate: '2026-10-18', executionUnitId,
+      channel: 'mobile', locationAttempt: mobileLocation };
+    const readState = async () => {
+      const [establishment, events, attempts, receipts] = await Promise.all([
+        repPDbAdmin.collection('repP_establishments').doc(establishmentId).get(),
+        repPDbAdmin.collection('repP_events').where('establishmentId', '==', establishmentId).get(),
+        repPDbAdmin.collection('repP_attempts').where('employeeId', '==', userId).get(),
+        repPDbAdmin.collection('repP_receipts').where('employeeId', '==', userId).get(),
+      ]);
+      return { nsr: establishment.get('lastNsr'), events: events.docs.map(d => d.id).sort(),
+        attempts: attempts.docs.map(d => d.id).sort(), receipts: receipts.docs.map(d => d.id).sort() };
+    };
+    // Fixar as referências fiscais antes de conferir os efeitos da marcação.
+    assert.equal((await provisionRepPReferenceData({ workspaceId, responsibleCpf: cpf,
+      timeZone: 'America/Belem', profile, employee: { userId, cpf, name: 'Maria Teste' },
+      workLocation: 'Rua fiscal, 1' }, dependencies)).establishmentId, establishmentId);
+    const stateBeforeOutages = await readState();
+    assert.equal(stateBeforeOutages.nsr, 2);
+    await t.test('marcação recusa Hora Legal indisponível sem gravar', async () => {
+      const outage = new Error('Hora Legal indisponível no ensaio');
+      await assert.rejects(recordOwnRepPMarking(context, recoveredRequest, { ...dependencies,
+        clock: { async read() { throw outage; } } }), error => error === outage);
+      assert.deepEqual(await readState(), stateBeforeOutages);
+    });
+    await t.test('indisponibilidade antes do commit aborta toda a marcação', async () => {
+      const outage = new Error('Firestore indisponível antes do commit no ensaio');
+      let writesStaged = false;
+      const unavailableAtCommit = new Proxy(repPDbAdmin, {
+        get(target, property) {
+          if (property === 'runTransaction') return (callback, options) => target.runTransaction(async transaction => {
+            const result = await callback(transaction);
+            if (result.status === 'recorded') {
+              writesStaged = true;
+              throw outage;
+            }
+            return result;
+          }, options);
+          const value = Reflect.get(target, property, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      await assert.rejects(recordOwnRepPMarking(context, recoveredRequest, { ...dependencies,
+        repDb: unavailableAtCommit }), error => error === outage);
+      assert.equal(writesStaged, true);
+      assert.deepEqual(await readState(), stateBeforeOutages);
+    });
+    const [primary, duplicate, second] = await Promise.all([
+      recordOwnRepPMarking(context, recoveredRequest, dependencies),
+      recordOwnRepPMarking(context, recoveredRequest, dependencies),
       recordOwnRepPMarking(context, { attemptId: 'attempt-2', workDate: '2026-10-18', executionUnitId, channel: 'browser', locationAttempt: deniedLocation }, dependencies),
     ]);
+    const first = [primary, duplicate].find(result => result.status === 'recorded');
+    const recoveredReplay = [primary, duplicate].find(result => result.status === 'replayed');
+    await t.test('recuperação grava uma vez sob reenvio concorrente da mesma tentativa', async () => {
+      assert.ok(first && recoveredReplay);
+      assert.equal(first.marking.nsr, recoveredReplay.marking.nsr);
+      assert.equal(first.marking.hash, recoveredReplay.marking.hash);
+      const state = await readState();
+      assert.equal(state.nsr, stateBeforeOutages.nsr + 2);
+      assert.equal(state.events.length, stateBeforeOutages.events.length + 2);
+      assert.equal(state.attempts.length, stateBeforeOutages.attempts.length + 2);
+      assert.equal(state.receipts.length, stateBeforeOutages.receipts.length + 2);
+    });
     assert.equal(first.status, 'recorded');
     assert.equal(first.marking.markedAt, '2026-10-18T07:15:00-0400');
     assert.equal(second.status, 'recorded');
