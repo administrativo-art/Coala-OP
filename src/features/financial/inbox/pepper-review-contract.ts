@@ -15,3 +15,18 @@ export const pepperReviewAnswerSchema = z.object({
 }, "Informe centros distintos e percentuais que somem 100%.");
 
 export type PepperReviewAnswer = z.infer<typeof pepperReviewAnswerSchema>;
+
+const positiveCents = z.number().int().positive().max(100_000_000);
+export const pepperAmountAnswerSchema = z.object({
+  version: z.number().int().positive(),
+  fixedCents: positiveCents,
+  variableCents: positiveCents,
+  futureFrom: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).nullish(),
+  futureEvidence: z.enum(["itemized_bill", "contract_or_notice"]).nullish(),
+  identityEvidence: z.enum(["unit_on_document", "contract_on_document", "payer_on_document"]).nullish(),
+  futureEvidenceReference: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{2,79}$/).nullish(),
+}).strict().refine(answer => Boolean(answer.futureFrom) === Boolean(answer.futureEvidence)
+  && Boolean(answer.futureEvidenceReference) === (answer.futureEvidence === "contract_or_notice"));
+
+export type PepperAmountAnswer = z.infer<typeof pepperAmountAnswerSchema>;
+export type PepperMobileAnswer = PepperReviewAnswer | PepperAmountAnswer;

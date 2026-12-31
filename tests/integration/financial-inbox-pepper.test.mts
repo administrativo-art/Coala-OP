@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { deleteApp } from "firebase-admin/app";
+import { getStorage } from "firebase-admin/storage";
 import { registerHooks } from "node:module";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 
 if (process.env.FIREBASE_PROJECT_ID !== "demo-coala-pepper"
   || !/^127\.0\.0\.1:\d{2,5}$/.test(process.env.FIRESTORE_EMULATOR_HOST ?? "")
+  || !/^127\.0\.0\.1:\d{2,5}$/.test(process.env.FIREBASE_STORAGE_EMULATOR_HOST ?? "")
+  || process.env.STORAGE_EMULATOR_HOST && !/^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(process.env.STORAGE_EMULATOR_HOST)
+  || process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET !== "demo-coala-pepper.appspot.com"
   || process.env.FIREBASE_SERVICE_ACCOUNT || process.env.FIREBASE_SERVICE_ACCOUNT_PATH
   || process.env.DP_FIREBASE_PRIVATE_KEY) throw new Error("Este ensaio requer somente o emulador demo-coala-pepper.");
 
@@ -21,8 +27,10 @@ const { runPepperInbox, resumePepperReview } = await import("../../src/features/
 const { pepperCase, pepperRulesSchema } = await import("../../src/features/financial/inbox/pepper-policy");
 const { financialDateKey } = await import("../../src/features/financial/lib/financial-dates");
 const { WORKSPACE_ID: workspaceId } = await import("../../src/lib/workspace");
-const { answerPepperReview, openPepperAllocationReview } = await import("../../src/features/financial/inbox/pepper-review.server");
-const { normalizedBankSlipLine } = await import("../../src/features/financial/inbox/parser");
+const { answerPepperReview, listPepperReviews, openPepperAllocationReview, openPepperAmountReview, readPepperAmountDocument } = await import("../../src/features/financial/inbox/pepper-review.server");
+const { classifyFinancialEmail, normalizedBankSlipLine } = await import("../../src/features/financial/inbox/parser");
+const { chooseProvisionSuggestion } = await import("../../src/features/financial/inbox/provision-suggestions");
+const { itemizedPepperFixedAmountMatches } = await import("../../src/features/financial/inbox/pepper-amount-review.server");
 const { authorizePaymentRequest, submitPaymentRequest } = await import("../../src/features/financial/payment-requests/service.server");
 const { mobilePaymentVersion } = await import("../../src/features/financial/payment-requests/mobile-actions.server");
 const now = new Date();
@@ -46,6 +54,13 @@ function syntheticBoleto(amountCents: number, referenceDigit: string) {
   const line = normalizedBankSlipLine(withoutDigit.slice(0, 4) + check + withoutDigit.slice(4));
   assert.ok(line);
   return line;
+}
+async function syntheticPdf(lines: string[]) {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage();
+  lines.forEach((line, index) => page.drawText(line, { x: 20, y: 750 - index * 20, font, size: 10 }));
+  return Buffer.from(await pdf.save());
 }
 const [rule] = pepperRulesSchema.parse([{
   id: "pepper-demo-rule", unitId: "demo_unit", supplierEntityId: "demo_supplier", senderDomain: "example.com",
@@ -298,6 +313,172 @@ try {
     assert.equal((await mobilePayment.get()).get("status"), status);
   }
   assert.equal(bankCalls, 0);
+  assert.equal(itemizedPepperFixedAmountMatches("Condomínio: R$ 600,00", "Condomínio", 60_000), true);
+  assert.equal(itemizedPepperFixedAmountMatches("Condomínio e energia - total 600,00", "Condomínio", 60_000), false);
+  assert.equal(itemizedPepperFixedAmountMatches("Condomínio desconto 600,00", "Condomínio", 60_000), false);
+  assert.equal(itemizedPepperFixedAmountMatches("Condomínio (-) 600,00", "Condomínio", 60_000), false);
+  const nextDue = financialDateKey(new Date(now.getTime() + 50 * 86_400_000))!;
+  const futureMonth = nextDue.slice(0, 7);
+  const plannedCents = 144_527;
+  const billedCents = 152_110;
+  const fixedCents = 55_000;
+  const varianceIdentity = { supplierTaxId: supplierCnpj, customerAccount: null, serviceNumbers: [] };
+  await financialDbAdmin.collection("accounts").doc("energy_account").set({ workspaceId, name: "Energia", active: true, isGroup: false });
+  for (const changeFuture of [false, true]) {
+    const suffix = changeFuture ? "recurring" : "monthly";
+    const seriesKey = `synthetic-condominium:${suffix}`;
+    const amountBarcode = syntheticBoleto(billedCents, changeFuture ? "4" : "3");
+    const varianceId = `pepper_variance_${suffix}`;
+    const documentPath = `financial-inbox/${workspaceId}/${varianceId}/attachments/test.pdf`;
+    const noticeId = `variance_notice_${suffix}`;
+    const noticePath = `financial-inbox/${workspaceId}/${noticeId}/attachments/test-notice.pdf`;
+    const pdfBytes = await syntheticPdf([
+      "Demonstrativo de condomínio e energia elétrica", "Quiosque Sintético A12", `Vencimento: ${due.split("-").reverse().join("/")}`,
+      "Beneficiário CNPJ: 11.222.333/0001-81", amountBarcode,
+    ]);
+    const noticeBytes = await syntheticPdf(["Comunicado de reajuste de teste"]);
+    const sha = (file: Buffer) => createHash("sha256").update(file).digest("hex");
+    const bucket = getStorage(adminApp).bucket("demo-coala-pepper.appspot.com");
+    const [amountRule] = pepperRulesSchema.parse([{ ...forecastRule, customerAccount: null,
+      maxAmountCents: 170_000, amountReview: { seriesKey, fixedAccountPlanId: "demo_account",
+        variableAccountPlanId: "energy_account", maxDifferenceCents: 10_000,
+        identityAnchor: { kind: "unit_on_document", text: "Quiosque Sintetico A12" },
+        ...(changeFuture ? { fixedChangeEvidence: { reference: "AVISO-01", competence: futureMonth,
+          fixedCents: 60_000, messageId: noticeId, fileId: "notice", sha256: sha(noticeBytes) } } : {}) } }]);
+    const current = financialDbAdmin.collection("expenses").doc(`variance_current_${suffix}`);
+    const currentObligation = financialDbAdmin.collection("financialObligations").doc(`variance_current_obligation_${suffix}`);
+    const future = financialDbAdmin.collection("expenses").doc(`variance_future_${suffix}`);
+    const futureObligation = financialDbAdmin.collection("financialObligations").doc(`variance_obligation_${suffix}`);
+    const closed = financialDbAdmin.collection("expenses").doc(`variance_closed_${suffix}`);
+    const amounts = (month: string, date: string, total: number) => ({
+      workspaceId, unitId: "demo_unit", supplier: "Fornecedor de teste", referenceResultCenterId: "demo_center",
+      totalValue: total / 100, accountPlan: "demo_account", billingIdentity: varianceIdentity,
+      provisionSeriesKey: seriesKey, provisionType: "forecast", status: "provisioned", description: "Condomínio e energia de teste",
+      provisionCompetence: month, competenceMonth: month, dueDate: date, hasAccountAllocations: true,
+      accountAllocations: [{ accountPlanId: "demo_account", accountPlanName: "Condomínio", amount: fixedCents / 100 },
+        { accountPlanId: "energy_account", accountPlanName: "Energia", amount: (total - fixedCents) / 100 }],
+      installments: [{ number: 1, status: "provisioned", value: total / 100 }],
+    });
+    const hints = { documentText: "Demonstrativo de condomínio e energia elétrica\nQuiosque Sintético A12", supplierName: "Fornecedor de teste",
+      supplierTaxId: supplierCnpj, competence, dueDate: due, amountCents: billedCents, barcode: amountBarcode,
+      customerAccount: null, contractNumber: null, serviceType: null, serviceNumbers: [] };
+    const { classification } = classifyFinancialEmail({ subject: "Demonstrativo de condomínio e energia", documentHints: [hints] });
+    assert.equal(classification.documentType, "utility_bill");
+    const currentForecast = { ...amounts(competence, due, plannedCents), obligationId: currentObligation.id };
+    const suggestion = chooseProvisionSuggestion(classification, [{ ...currentForecast, id: current.id,
+      billingIdentity: { ...varianceIdentity, serviceType: null, contractNumber: null } }]);
+    assert.equal(suggestion.status, "suggested");
+    const toReview = {
+      ...forecastMessage, id: varianceId, classification,
+      attachments: [{ ...forecastMessage.attachments[0], contentType: "application/pdf", size: pdfBytes.length,
+        storagePath: documentPath, sha256: sha(pdfBytes), extractionStatus: changeFuture ? "ocr_extracted" : "extracted",
+        extractedHints: changeFuture ? hints : null }],
+      provisionSuggestion: suggestion,
+    } as unknown as typeof forecastMessage;
+    await Promise.all([
+      current.set(currentForecast), currentObligation.set({ workspaceId, unitId: "demo_unit", seriesKey, competenceKey: competence, forecastExpenseId: current.id, status: "OPEN",
+        summary: { forecastAmountCents: plannedCents, actualAmountCents: null, paymentEvidenceStatus: "NONE" } }),
+      future.set({ ...amounts(futureMonth, nextDue, 135_000), obligationId: futureObligation.id }),
+      futureObligation.set({ workspaceId, unitId: "demo_unit", seriesKey, competenceKey: futureMonth, forecastExpenseId: future.id, status: "OPEN",
+        summary: { forecastAmountCents: 135_000, actualAmountCents: null, paymentEvidenceStatus: "NONE" } }),
+      closed.set({ ...amounts(futureMonth, nextDue, 135_000), periodStatus: "closed" }),
+      settings.update({ pepperPreparationRules: [amountRule], pepperExecutionEnabled: false }),
+      financialDbAdmin.collection("financialInboxMessages").doc(toReview.id).set(toReview),
+      bucket.file(documentPath).save(pdfBytes, { resumable: false, contentType: "application/pdf" }),
+      ...(changeFuture ? [bucket.file(noticePath).save(noticeBytes, { resumable: false, contentType: "application/pdf" }),
+        financialDbAdmin.collection("financialInboxMessages").doc(noticeId).set({ workspaceId, unitId: "demo_unit",
+          attachments: [{ id: "notice", storagePath: noticePath, contentType: "application/pdf", archiveStatus: "stored",
+            size: noticeBytes.length, sha256: sha(noticeBytes) }] })] : []),
+    ]);
+    const simulation = await runPepperInbox(now);
+    assert.equal(simulation.results.find(item => item.inboxId === toReview.id)?.reason, "amount_confirmation_required");
+    assert.equal((await settings.collection("pepperReviews").doc(toReview.id).get()).exists, false);
+    await settings.update({ pepperExecutionEnabled: true });
+    const candidate = pepperCase(toReview, today, [amountRule]);
+    assert.ok(candidate?.rule);
+    await assert.rejects(executePepperInbox(toReview, candidate, today), /PEPPER_AMOUNT_CONFIRMATION_REQUIRED/);
+    await runPepperInbox(now);
+    const first = await openPepperAmountReview(toReview, candidate, today);
+    assert.ok(first?.amount);
+    assert.equal(first.amount.future.length, 1);
+    assert.equal((await listPepperReviews(operator)).some(item => item.id === toReview.id), false);
+    assert.ok((await listPepperReviews(operator, true)).find(item => item.id === toReview.id)?.amount);
+    assert.equal(await readPepperAmountDocument({ ...operator, workspace_id: "another_workspace" }, toReview.id, first.version), null);
+    assert.equal(await readPepperAmountDocument(operator, toReview.id, first.version + 1), null);
+    assert.deepEqual(await readPepperAmountDocument(operator, toReview.id, first.version), pdfBytes);
+    const restrictedOperator = { ...operator, isDefaultAdmin: false, userDoc: { unitAccessScope: "selected", unitAccessUnitIds: ["demo_unit"] },
+      permissions: { app: { pepperReviews: { respond: true } }, financial: { view: true, inbox: { view: true, link: true },
+        expenses: { view: true, edit: true, create: true }, paymentRequests: { view: true, create: true } } } } as typeof operator;
+    assert.deepEqual(await readPepperAmountDocument(restrictedOperator, toReview.id, first.version), pdfBytes);
+    assert.equal(await readPepperAmountDocument({ ...restrictedOperator,
+      userDoc: { ...restrictedOperator.userDoc, unitAccessUnitIds: ["other_unit"] } }, toReview.id, first.version), null);
+    const input = { version: first.version, fixedCents: changeFuture ? 60_000 : fixedCents,
+      variableCents: changeFuture ? 92_110 : 97_110, identityEvidence: "unit_on_document" as const,
+      ...(changeFuture ? { futureFrom: futureMonth, futureEvidence: "contract_or_notice" as const, futureEvidenceReference: "AVISO-01" } : {}) };
+    await assert.rejects(answerPepperReview(operator, toReview.id, { ...input, fixedCents: 1 }), /Confira a composição/);
+    await assert.rejects(answerPepperReview(operator, toReview.id, { ...input, identityEvidence: null }), /Confira a composição/);
+    await bucket.file(documentPath).delete();
+    await assert.rejects(answerPepperReview(operator, toReview.id, input), /boleto arquivado está indisponível/);
+    await bucket.file(documentPath).save(pdfBytes, { resumable: false, contentType: "application/pdf" });
+    if (changeFuture) {
+      await assert.rejects(answerPepperReview(operator, toReview.id, { ...input, futureEvidenceReference: "NAO-EXISTE" }), /documento aprovados/);
+      await assert.rejects(answerPepperReview(operator, toReview.id, { ...input, futureEvidence: "itemized_bill", futureEvidenceReference: null }), /não comprova o valor/);
+      const paid = financialDbAdmin.collection("payments").doc("variance_detached_payment");
+      await paid.set({ obligationId: currentObligation.id, status: "REPORTED" });
+      await assert.rejects(answerPepperReview(operator, toReview.id, input), /As provisões mudaram/);
+      await paid.delete();
+      await currentObligation.update({ status: "PAID" });
+      await assert.rejects(answerPepperReview(operator, toReview.id, input), /As provisões mudaram/);
+      await currentObligation.update({ status: "OPEN", unitId: "different_unit" });
+      await assert.rejects(answerPepperReview(operator, toReview.id, input), /As provisões mudaram/);
+      await currentObligation.update({ unitId: "demo_unit" });
+      const scopedObligation = (await currentObligation.get()).data()!;
+      await currentObligation.delete();
+      await assert.rejects(answerPepperReview(operator, toReview.id, input), /As provisões mudaram/);
+      await currentObligation.set(scopedObligation);
+      await future.update({ notes: "Revisão concorrente" });
+      await assert.rejects(answerPepperReview(operator, toReview.id, input), /As provisões mudaram/);
+      const newReview = await openPepperAmountReview(toReview, candidate, today);
+      assert.equal(newReview?.version, first.version + 1);
+      input.version = newReview!.version;
+    }
+    await answerPepperReview(operator, toReview.id, input);
+    if (changeFuture) {
+      let pausedAfterLink = false;
+      const sourceRef = financialDbAdmin.collection("financialInboxMessages").doc(toReview.id);
+      financialDbAdmin.runTransaction = async (fn, options) => {
+        if (!pausedAfterLink && (await sourceRef.get()).get("pepperLinkedCheckpoint")) {
+          pausedAfterLink = true;
+          await settings.update({ pepperExecutionEnabled: false });
+        }
+        return runTransaction(fn, options);
+      };
+      try {
+        await assert.rejects(resumePepperReview(toReview.id), /PEPPER_REVIEW_REQUIRED/);
+      } finally {
+        financialDbAdmin.runTransaction = originalRunTransaction;
+      }
+      assert.equal((await future.get()).get("totalValue"), 1400);
+      await settings.update({ pepperExecutionEnabled: true });
+    }
+    assert.deepEqual(await resumePepperReview(toReview.id), { status: "prepared" });
+    assert.equal((await current.get()).get("status"), "reconciled");
+    const actual = await financialDbAdmin.collection("expenses").doc(`inbox_${toReview.id}`).get();
+    assert.equal(actual.get("totalValue"), billedCents / 100);
+    assert.deepEqual((actual.get("accountAllocations") as { amount: number }[]).map(row => row.amount),
+      [input.fixedCents / 100, input.variableCents / 100]);
+    const newFuture = await future.get();
+    assert.equal(newFuture.get("totalValue"), changeFuture ? 1400 : 1350);
+    assert.equal(newFuture.get("accountAllocations")[1].amount, 800);
+    assert.equal((await futureObligation.get()).get("summary.forecastAmountCents"), changeFuture ? 140_000 : 135_000);
+    assert.equal((await closed.get()).get("totalValue"), 1350);
+    await runPepperInbox(now);
+    const orders = await financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", actual.id).get();
+    assert.equal(orders.size, 1);
+    assert.equal(orders.docs[0].get("status"), "awaiting_financial_authorization");
+    assert.equal(orders.docs[0].get("interRequestId"), undefined);
+  }
+  console.log("Emulador: revisão de condomínio e energia, confirmação versionada, ajuste mensal e reajuste da série em aberto.");
   console.log("Emulador: concorrência, rateio versionado, retomada, conciliação, avisos sem bloqueio e ordem alterada bloqueada antes do banco.");
 } finally {
   globalThis.fetch = fetchOriginal;

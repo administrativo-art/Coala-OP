@@ -6,9 +6,9 @@ import { WORKSPACE_ID } from "@/lib/workspace";
 import { financialDateKey } from "../lib/financial-dates";
 import { decideWithPepper } from "./pepper-agent.server";
 import { executePepperInbox, retryPepperNotices } from "./pepper-execution.server";
-import { findPepperReview, openPepperAllocationReview } from "./pepper-review.server";
+import { findPepperReview, openPepperAllocationReview, openPepperAmountReview } from "./pepper-review.server";
 import { notifyPepperReview } from "./pepper-notification.server";
-import { PEPPER_ACTOR, PEPPER_EFFORT, PEPPER_MODEL, pepperCase, pepperRuleFingerprint, pepperRulesSchema } from "./pepper-policy";
+import { PEPPER_ACTOR, PEPPER_EFFORT, PEPPER_MODEL, pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperRuleFingerprint, pepperRulesSchema } from "./pepper-policy";
 import type { FinancialInboxMessage } from "./types";
 
 const SCAN_LIMIT = 90;
@@ -20,7 +20,8 @@ type ReviewResult = {
   outcome: "would_execute" | "prepared" | "pending" | "model_error";
   ruleId: string | null;
   model: string | null;
-  reason: "approved_rule" | "missing_rule" | "agent_hold" | "model_unavailable" | "execution_needs_review" | "allocation_required";
+  reason: "approved_rule" | "missing_rule" | "amount_rule_required" | "amount_document_required" | "amount_identity_required" | "agent_hold"
+    | "model_unavailable" | "execution_needs_review" | "allocation_required" | "amount_confirmation_required";
 };
 
 export async function runPepperInbox(now = new Date()) {
@@ -59,13 +60,21 @@ export async function runPepperInbox(now = new Date()) {
   let firstSkipped: string | undefined;
   for (const { id, message, candidate, ref, fingerprint } of actionable) {
     if (!candidate.rule) {
-      results.push({ inboxId: id, action: candidate.action, outcome: "pending", ruleId: null, model: null, reason: "missing_rule" });
+      results.push({ inboxId: id, action: candidate.action, outcome: "pending", ruleId: null, model: null,
+        reason: candidate.provisionedAmountCents === undefined ? "missing_rule" : "amount_rule_required" });
       continue;
     }
-    if (candidate.rule.allocationReviewCenterIds
-      && !await allocationReady(message, candidate, execute)) {
+    const reviewKind = candidate.provisionedAmountCents !== undefined ? "amount"
+      : candidate.rule.allocationReviewCenterIds ? "allocation" : null;
+    const document = reviewKind === "amount" ? pepperAmountDocument(message) : null;
+    if (reviewKind === "amount" && (!document || (!document.needsTextVerification && !pepperAmountIdentityMatches(document.text, candidate.rule)))) {
       results.push({ inboxId: id, action: candidate.action, outcome: "pending", ruleId: candidate.rule.id,
-        model: null, reason: "allocation_required" });
+        model: null, reason: document ? "amount_identity_required" : "amount_document_required" });
+      continue;
+    }
+    if (reviewKind && !await reviewReady(message, candidate, execute, today, reviewKind).catch(() => false)) {
+      results.push({ inboxId: id, action: candidate.action, outcome: "pending", ruleId: candidate.rule.id,
+        model: null, reason: reviewKind === "amount" ? "amount_confirmation_required" : "allocation_required" });
       continue;
     }
     if (agentCalls === AGENT_LIMIT) {
@@ -113,12 +122,14 @@ export async function runPepperInbox(now = new Date()) {
   return result;
 }
 
-async function allocationReady(message: FinancialInboxMessage, candidate: NonNullable<ReturnType<typeof pepperCase>>, execute: boolean) {
+async function reviewReady(message: FinancialInboxMessage, candidate: NonNullable<ReturnType<typeof pepperCase>>,
+  execute: boolean, today: string, kind: "allocation" | "amount") {
   if (!candidate.rule) return false;
   const review = execute && !candidate.checkpoint
-    ? await openPepperAllocationReview(message, candidate) : await findPepperReview(message.workspaceId, message.id);
+    ? kind === "amount" ? await openPepperAmountReview(message, candidate, today) : await openPepperAllocationReview(message, candidate)
+    : await findPepperReview(message.workspaceId, message.id);
   if (execute && review?.status === "open") await notifyPepperReview(message.workspaceId, review).catch(() => undefined);
-  return review?.status === "answered"
+  return review?.status === "answered" && review.pendingField === kind
     && review.messageUpdatedAt === (candidate.checkpoint?.sourceUpdatedAt ?? message.updatedAt)
     && review.ruleFingerprint === pepperRuleFingerprint(candidate.rule);
 }
@@ -132,7 +143,10 @@ export async function resumePepperReview(messageId: string) {
   const message = { ...snapshot.data(), id: snapshot.id } as FinancialInboxMessage;
   const rules = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
   const candidate = pepperCase(message, today, rules);
-  if (!candidate?.rule?.allocationReviewCenterIds || !await allocationReady(message, candidate, true)) return { status: "pending" as const };
+  if (!candidate?.rule) return { status: "pending" as const };
+  const kind = candidate.provisionedAmountCents !== undefined ? "amount"
+    : candidate.rule.allocationReviewCenterIds ? "allocation" : null;
+  if (!kind || !await reviewReady(message, candidate, true, today, kind)) return { status: "pending" as const };
   const decision = await decideWithPepper(candidate);
   if (decision.decision !== candidate.action) return { status: "pending" as const };
   await executePepperInbox(message, candidate, today);
