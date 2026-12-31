@@ -8,7 +8,7 @@ const dueDate = "2027-01-05";
 const supplierCnpj = "11222333000181";
 const today = "2026-12-30";
 const linked = {
-  provider: "resend", senderDomain: "example.com", senderAuthentication: { status: "pass" },
+  provider: "resend", senderDomain: "example.com", senderAuthentication: { status: "pass", method: "dmarc", authenticatedDomain: "example.com", source: "resend" },
   status: "linked", linkedExpenseId: "expense", linkedExpenseInstallmentNumber: 1,
   classification: { documentType: "charge", financeLikely: true, barcode, amountCents: 146798, dueDate,
     competence: "2026-12", billingIdentity: { supplierTaxId: supplierCnpj, customerAccount: "123456" } },

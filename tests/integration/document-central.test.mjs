@@ -13,6 +13,7 @@ const { authAdmin, dbAdmin, adminApp } = await import("../../src/lib/firebase-ad
 const { hrDbAdmin } = await import("../../src/lib/firebase-rh-admin.ts");
 const { financialDbAdmin } = await import("../../src/lib/firebase-financial-admin.ts");
 const { ingestFinancialEmail } = await import("../../src/features/financial/inbox/ingest.server.ts");
+const { revalidateFinancialInboxSender } = await import("../../src/features/financial/inbox/revalidate-sender.server.ts");
 const { analyzeFinancialInboxMessage } = await import("../../src/features/financial/inbox/workflow.server.ts");
 const { classifyFinancialEmail } = await import("../../src/features/financial/inbox/parser.ts");
 const work = await import("../../src/app/api/documents/work-items/route.ts");
@@ -200,6 +201,79 @@ test("recepção concorrente exige claim antes do arquivo e callback repetido é
   assert.equal(first.duplicate, false);
   assert.equal((await claim.get()).get("state"), "completed");
   assert.equal((await ingestFinancialEmail(input)).duplicate, true);
+});
+
+test("revalida o remetente legado pela Resend sem efeitos na cobrança", async (t) => {
+  const id = "sender-auth-legacy";
+  const source = financialDbAdmin.collection("financialInboxMessages").doc(id);
+  const legacy = {
+    workspaceId: "coala",
+    provider: "resend",
+    providerEmailId: id,
+    messageId: "<original@example.org>",
+    fromAddress: "billing@example.org",
+    senderDomain: "example.org",
+    senderAuthentication: { status: "fail", method: "dmarc", authenticatedDomain: null },
+    status: "suggestion_available",
+    paymentRequestId: null,
+    updatedAt: "2026-12-30T08:00:00.000Z",
+  };
+  await source.set(legacy);
+  const priorKey = process.env.RESEND_API_KEY;
+  process.env.RESEND_API_KEY = "synthetic";
+  t.after(async () => {
+    if (priorKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = priorKey;
+    await source.delete();
+  });
+
+  const provided = {
+    id,
+    from: "Fornecedor <billing@example.org>",
+    message_id: legacy.messageId,
+    authentication: { dmarc: "pass" },
+    headers: {
+      "Authentication-Results": "mx; dmarc=pass header.from=example.org",
+      "authentication-results": "relay; dmarc=pass header.from=example.org",
+    },
+  };
+  let response = { ...provided, id: "other-message" };
+  let requests = 0;
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    if (String(url) !== "https://api.resend.com/emails/receiving/" + id + "?html_format=cid") {
+      return originalFetch(url, options);
+    }
+    requests += 1;
+    return Promise.resolve(Response.json(response));
+  });
+
+  await revalidateFinancialInboxSender(id, "other-workspace");
+  assert.equal(requests, 0);
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.deepEqual((await source.get()).data(), legacy);
+  response = { ...provided, from: "billed@example.org" };
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.deepEqual((await source.get()).data(), legacy);
+  response = { ...provided, authentication: { dmarc: "fail" } };
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.deepEqual((await source.get()).get("senderAuthentication"), {
+    status: "fail", method: "dmarc", authenticatedDomain: null, source: "resend",
+  });
+
+  await source.set(legacy);
+  response = provided;
+  await revalidateFinancialInboxSender(id, "coala");
+  const confirmed = (await source.get()).data();
+  assert.deepEqual(confirmed, {
+    ...legacy,
+    senderAuthentication: { status: "pass", method: "dmarc", authenticatedDomain: "example.org", source: "resend" },
+    updatedAt: confirmed.updatedAt,
+  });
+  assert.notEqual(confirmed.updatedAt, legacy.updatedAt);
+  await revalidateFinancialInboxSender(id, "coala");
+  assert.deepEqual((await source.get()).data(), confirmed);
+  assert.equal(requests, 4);
 });
 
 test("gravação incerta de anexo segura claim, espera anexos paralelos e exige censo antes de retry", async (t) => {

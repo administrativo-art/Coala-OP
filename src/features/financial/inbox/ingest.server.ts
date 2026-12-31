@@ -117,6 +117,7 @@ export function isFinancialInboundRecipient(recipients: string[]) {
 export async function retrieveReceivedEmail(emailId: string, apiKey: string) {
   const response = await fetch(`${RESEND_API_URL}/${encodeURIComponent(emailId)}?html_format=cid`, {
     headers: { Authorization: `Bearer ${apiKey}` },
+    redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   const payload = await response.json().catch(() => ({})) as ResendReceivedEmail;
@@ -193,7 +194,7 @@ export async function ingestFinancialEmail(params: {
   const from = String(received.from || "Remetente não informado");
   const fromAddress = extractEmailAddress(from);
   const senderDomain = fromAddress?.split("@")[1] ?? null;
-  const senderAuthentication = financialInboxSenderAuthentication(received.headers, senderDomain);
+  const senderAuthentication = financialInboxSenderAuthentication(received.authentication?.dmarc, senderDomain);
   const subject = String(received.subject || "Sem assunto").trim().slice(0, 500);
   const parsed = classifyFinancialEmail({ subject, text: received.text, html: received.html, senderDomain });
   // Claim before the first Storage write: a concurrent webhook that read an absent message

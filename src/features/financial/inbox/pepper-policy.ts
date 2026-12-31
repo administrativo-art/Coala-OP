@@ -4,6 +4,7 @@ import { CnpjValidator } from "@/lib/company/cnpj-validator";
 import { financialDateKey, financialMonthKey, isValidFinancialDateIso } from "../lib/financial-dates";
 import { bankSlipAmountCents, normalizePaymentBarcode } from "./parser";
 import { paymentBarcodeHash } from "./document-identity";
+import { hasVerifiedInboxSender } from "./triage-policy";
 import type { FinancialInboxMessage } from "./types";
 
 export const PEPPER_ACTOR = { uid: "system:financial-inbox-pepper", email: null, name: "Pepper Potts" } as const;
@@ -176,7 +177,7 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
   if (classification.documentType === "utility_bill" && provisionedAmountCents === undefined) return null;
   if (!provenArchive && (provisionedAmountCents === undefined || !pepperAmountDocument(message)?.needsTextVerification)) return null;
 
-  const rule = rules.find(item => message.senderAuthentication?.status === "pass"
+  const rule = rules.find(item => hasVerifiedInboxSender(message)
     && item.senderDomain === message.senderDomain
     && (!message.unitId || message.unitId === item.unitId)
     && item.supplierCnpj === supplierCnpj && (item.customerAccount ?? "") === customerAccount
