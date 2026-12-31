@@ -71,7 +71,7 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
   const { rule, amountReview } = await financialDbAdmin.runTransaction(async transaction => {
     const [job, settings, review] = await transaction.getAll(record, settingsRef(), reviewRef);
     const approved = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
-    if (!canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id)
+    if (!canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id, today)
       || !approved.some(item => pepperRuleFingerprint(item) === fingerprint)) throw new Error("PEPPER_EXECUTION_DISABLED");
     if (Number(job.get("leaseUntil") ?? 0) > Date.now()) throw new Error("PEPPER_JOB_BUSY");
     const reviewRequired = approvedRule.allocationReviewCenterIds || candidate.provisionedAmountCents !== undefined;
@@ -112,7 +112,7 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
     const approved = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     if (lease.get("lease") !== lock || Number(lease.get("leaseUntil") ?? 0) <= Date.now()
       || lease.get("ruleFingerprint") !== fingerprint
-      || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id)) {
+      || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id, today)) {
       throw new Error("PEPPER_EXECUTION_DISABLED");
     }
     if (!source.exists || source.get("workspaceId") !== WORKSPACE_ID) throw new Error("PEPPER_CASE_CHANGED");
@@ -142,7 +142,7 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
           const forecasts = await readPepperAmountForecasts(transaction, WORKSPACE_ID, candidate, rule,
             current.classification.supplierName, today);
           if (!samePepperAmountPreview(amountReview.preview, forecasts.preview)) throw new Error("PEPPER_AMOUNT_FORECAST_CHANGED");
-          applyPepperFutureAmounts(transaction, forecasts, amountReview.answer, message.id);
+          if (!rule.inboxApproval) applyPepperFutureAmounts(transaction, forecasts, amountReview.answer, message.id);
         } else if (!pepperExpenseMatches(expense, rule, candidate, state)) {
           throw new Error("PEPPER_EXPENSE_CHANGED");
         }
@@ -219,7 +219,9 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
           confirmedSteps: [...confirmedSteps, "order_prepared"], orderId, outcome: "prepared",
           finishedAt: new Date().toISOString(),
         }, { merge: true });
-        transaction.create(noticeCollection().doc(orderId), { pending: true, unitId: rule.unitId });
+        transaction.create(noticeCollection().doc(orderId), {
+          pending: true, unitId: rule.unitId, ...(rule.inboxApproval ? { pendingIndividual: true } : {}),
+        });
         if (rule.allocationReviewCenterIds || amountReview) transaction.update(reviewRef, { status: "prepared" });
       },
     });
@@ -253,19 +255,20 @@ async function publishPepperNotice(ref: FirebaseFirestore.DocumentReference) {
   const order = await financialDbAdmin.collection("bankPaymentRequests").doc(id).get();
   if (!order.exists || order.get("workspaceId") !== WORKSPACE_ID
     || !["awaiting_financial_authorization", "ready_to_submit"].includes(order.get("status"))) {
-    await ref.update({ pending: false });
+    await ref.update({ pending: false, pendingIndividual: false });
     return;
   }
   if (typeof recipient !== "string") return;
   if (await notifyPepperInterPayment(WORKSPACE_ID, recipient, { id, unitId }, version)) {
-    await ref.update({ pending: false });
+    await ref.update({ pending: false, pendingIndividual: false });
   }
 }
 
-export async function retryPepperNotices() {
-  const cursor = financialDbAdmin.collection("financialSystemState").doc(`pepper-notice-cursor_${WORKSPACE_ID}`);
+export async function retryPepperNotices(individualOnly = false) {
+  const scope = individualOnly ? "individual-notice" : "notice";
+  const cursor = financialDbAdmin.collection("financialSystemState").doc(`pepper-${scope}-cursor_${WORKSPACE_ID}`);
   const previousId = (await cursor.get()).get("lastId");
-  const query = noticeCollection().where("pending", "==", true).orderBy(FieldPath.documentId());
+  const query = noticeCollection().where(individualOnly ? "pendingIndividual" : "pending", "==", true).orderBy(FieldPath.documentId());
   const pending = await (typeof previousId === "string" ? query.startAfter(previousId) : query).limit(10).get();
   for (const snapshot of pending.docs) await publishPepperNotice(snapshot.ref).catch(() => undefined);
   if (pending.size === 10 || previousId) await cursor.set({ lastId: pending.size === 10 ? pending.docs.at(-1)!.id : null });

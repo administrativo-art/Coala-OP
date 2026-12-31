@@ -63,7 +63,8 @@ const ruleSchema = z.object({
   approvedBy: id,
 }).strict().refine(rule => rule.validFrom <= rule.validUntil
   && (rule.customerAccount !== null || Boolean(rule.amountReview?.identityAnchor))
-  && (!rule.inboxApproval || Boolean(rule.amountReview) && rule.operations.length === 1 && rule.operations[0] === "reconcile_forecast")
+  && (!rule.inboxApproval || Boolean(rule.amountReview) && !rule.amountReview?.fixedChangeEvidence
+    && rule.operations.length === 1 && rule.operations[0] === "reconcile_forecast")
   && (!rule.amountReview || (!rule.allocationReviewCenterIds && rule.operations.includes("reconcile_forecast")
     && (rule.customerAccount !== null || rule.operations.length === 1)
     && rule.amountReview.variableAccountPlanId !== rule.amountReview.fixedAccountPlanId))
@@ -79,8 +80,11 @@ export const pepperRulesSchema = z.array(ruleSchema).max(30).refine(rules =>
 export type PepperRule = z.infer<typeof ruleSchema>;
 export const pepperRuleFingerprint = (rule: PepperRule) => createHash("sha256").update(JSON.stringify(rule)).digest("hex");
 
-export function canExecutePepperRule(globalEnabled: boolean, rule: PepperRule, inboxMessageId: string) {
-  return rule.inboxApproval ? rule.inboxApproval.messageId === inboxMessageId : globalEnabled;
+export function canExecutePepperRule(globalEnabled: boolean, rule: PepperRule, inboxMessageId: string,
+  today = financialDateKey(new Date())) {
+  return rule.inboxApproval
+    ? rule.inboxApproval.messageId === inboxMessageId && Boolean(today && today >= rule.validFrom && today <= rule.validUntil)
+    : globalEnabled;
 }
 
 export type PepperLinkedCheckpoint = {
@@ -195,7 +199,7 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
   if (classification.documentType === "utility_bill" && provisionedAmountCents === undefined) return null;
   if (!provenArchive && (provisionedAmountCents === undefined || !pepperAmountDocument(message)?.needsTextVerification)) return null;
 
-  const scoped = rules.find(item => item.inboxApproval && item.inboxApproval.messageId === message.id);
+  const scoped = rules.find(item => item.inboxApproval && canExecutePepperRule(false, item, message.id, today));
   const scope = scoped?.inboxApproval;
   if (scope && (provisionedAmountCents === undefined
     || (!checkpoint && targetId !== scope.provisionId)

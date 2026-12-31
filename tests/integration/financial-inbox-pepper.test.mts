@@ -403,6 +403,11 @@ try {
     } else {
       const expected = { provisionId: current.id, documentSha256: sha(pdfBytes) };
       const approvalInput = { ...amountRule, maxAmountCents: billedCents };
+      const yesterday = financialDateKey(new Date(now.getTime() - 86_400_000))!;
+      const [expiredRule] = pepperRulesSchema.parse([{ ...approvalInput, id: `charge-${toReview.id}`,
+        validFrom: yesterday, validUntil: yesterday, inboxApproval: { messageId: toReview.id, ...expected } }]);
+      await settings.update({ pepperPreparationRules: [amountRule, expiredRule] });
+      assert.equal(pepperCase(toReview, today, [expiredRule, amountRule])?.rule?.id, amountRule.id);
       await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
         { ...expected, documentSha256: "b".repeat(64) }, approvalInput), /identidade da cobrança/);
       assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput),
@@ -418,6 +423,11 @@ try {
       assert.equal(pepperCase({ ...toReview, provisionSuggestion: { ...suggestion, provisionExpenseId: "other_forecast" } },
         today, activeRules), null);
       assert.equal((await settings.collection("events").where("type", "==", "PEPPER_INBOX_AMOUNT_RULE_APPROVED").get()).size, 1);
+      const old = financialDbAdmin.batch();
+      for (let index = 0; index < 50; index++) {
+        old.set(settings.collection("pepperReviews").doc(`archived_${index}`), { status: "open", workspaceId });
+      }
+      await old.commit();
     }
     const candidate = pepperCase(toReview, today, activeRules);
     assert.ok(candidate?.rule);
@@ -425,7 +435,7 @@ try {
     await runPepperInbox(now);
     const first = await openPepperAmountReview(toReview, candidate, today);
     assert.ok(first?.amount);
-    assert.equal(first.amount.future.length, 1);
+    assert.equal(first.amount.future.length, changeFuture ? 1 : 0);
     assert.equal((await listPepperReviews(operator)).some(item => item.id === toReview.id), false);
     assert.ok((await listPepperReviews(operator, true)).find(item => item.id === toReview.id)?.amount);
     assert.equal(await readPepperAmountDocument({ ...operator, workspace_id: "another_workspace" }, toReview.id, first.version), null);
@@ -442,6 +452,12 @@ try {
       ...(changeFuture ? { futureFrom: futureMonth, futureEvidence: "contract_or_notice" as const, futureEvidenceReference: "AVISO-01" } : {}) };
     await assert.rejects(answerPepperReview(operator, toReview.id, { ...input, fixedCents: 1 }), /Confira a composição/);
     await assert.rejects(answerPepperReview(operator, toReview.id, { ...input, identityEvidence: null }), /Confira a composição/);
+    if (!changeFuture) {
+      await assert.rejects(answerPepperReview(operator, toReview.id, {
+        ...input, fixedCents: 60_000, variableCents: 92_110,
+        futureFrom: futureMonth, futureEvidence: "itemized_bill",
+      }), /Confira a composição/);
+    }
     await bucket.file(documentPath).delete();
     await assert.rejects(answerPepperReview(operator, toReview.id, input), /boleto arquivado está indisponível/);
     await bucket.file(documentPath).save(pdfBytes, { resumable: false, contentType: "application/pdf" });
@@ -502,6 +518,16 @@ try {
     assert.equal(orders.size, 1);
     assert.equal(orders.docs[0].get("status"), "awaiting_financial_authorization");
     assert.equal(orders.docs[0].get("interRequestId"), undefined);
+    if (!changeFuture) {
+      const notices = settings.collection("pepperNotices");
+      await Promise.all([
+        notices.doc("synthetic_individual").set({ pending: true, pendingIndividual: true, unitId: "demo_unit" }),
+        notices.doc("synthetic_general").set({ pending: true, unitId: "demo_unit" }),
+      ]);
+      await retryPepperNotices(true);
+      assert.equal((await notices.doc("synthetic_individual").get()).get("pending"), false);
+      assert.equal((await notices.doc("synthetic_general").get()).get("pending"), true);
+    }
   }
   console.log("Emulador: revisão de condomínio e energia, confirmação versionada, ajuste mensal e reajuste da série em aberto.");
   console.log("Emulador: concorrência, rateio versionado, retomada, conciliação, avisos sem bloqueio e ordem alterada bloqueada antes do banco.");

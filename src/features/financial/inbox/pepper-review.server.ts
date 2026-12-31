@@ -184,19 +184,28 @@ export async function listPepperReviews(actor: ServerUserContext, supportsAmount
     .filter(rule => globalEnabled || rule.inboxApproval)
     .map(rule => [pepperRuleFingerprint(rule), rule]));
   if (!rules.size) return [];
+  const individual = [...rules.values()].flatMap(rule => {
+    const id = rule.inboxApproval?.messageId;
+    return supportsAmount && id && canExecutePepperRule(false, rule, id)
+      && (allUnits || unitIds.includes(rule.unitId)) ? [collection.doc(id)] : [];
+  });
   const open = collection.where("status", "==", "open");
   const byStatus = supportsAmount ? open : open.where("pendingField", "==", "allocation");
   const queries = allUnits ? [byStatus.limit(50)] : Array.from({ length: Math.ceil(unitIds.length / 10) }, (_, index) =>
     byStatus.where("unitId", "in", unitIds.slice(index * 10, index * 10 + 10)).limit(20));
-  const snapshots = await Promise.all(queries.slice(0, 5).map(query => query.get()));
-  const scoped = snapshots.flatMap(snapshot => snapshot.docs.flatMap(doc => {
+  const [specific, snapshots] = await Promise.all([
+    individual.length ? financialDbAdmin.getAll(...individual) : [],
+    globalEnabled ? Promise.all(queries.slice(0, 5).map(query => query.get())) : [],
+  ]);
+  const general = snapshots.flatMap(snapshot => snapshot.docs.filter(doc => !specific.some(item => item.id === doc.id)));
+  const scoped = [...specific, ...general].flatMap(doc => {
     const review = reviewValue(doc);
     const rule = rules.get(review?.ruleFingerprint ?? "");
-    if (!review || review.workspaceId !== actor.workspace_id || !rule || !canExecutePepperRule(globalEnabled, rule, doc.id)
+    if (!review || review.status !== "open" || review.workspaceId !== actor.workspace_id || !rule || !canExecutePepperRule(globalEnabled, rule, doc.id)
       || review.pendingField === "amount" && (!supportsAmount || !review.amount)
       || !canAccessUnit(actor.userDoc, review.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) return [];
     return [review];
-  }));
+  });
   const messages = await Promise.all(Array.from({ length: Math.ceil(scoped.length / 50) }, (_, index) =>
     financialDbAdmin.getAll(...scoped.slice(index * 50, index * 50 + 50).map(review =>
       financialDbAdmin.collection("financialInboxMessages").doc(review.id)),

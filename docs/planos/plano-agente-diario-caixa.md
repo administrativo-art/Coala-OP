@@ -45,7 +45,7 @@ O conteúdo do push é genérico e o detalhe aparece após login e nova verifica
 
 A simulação inicial verifica os motivos e o que Pepper executaria depois da resposta. A resolução móvel exige a tela, contratos e teste de ponta a ponta separados do horário da rotina.
 
-A aprovação individual de uma revisão de valor mantém os demais casos sob a configuração geral. O piloto exige a provisão existente, o PDF arquivado com identidade demonstrável e os dois componentes da apropriação. O administrador valida a regra da cobrança. A pessoa habilitada confirma a composição e, se aplicável, o alcance futuro com evidência de vigência. Pepper retoma o mesmo item para conciliar e preparar a solicitação para o Financeiro.
+A aprovação individual de uma revisão de valor mantém os demais casos sob a configuração geral. O piloto exige a provisão existente, o PDF arquivado com identidade demonstrável e os dois componentes da apropriação. O administrador valida a regra da cobrança. A pessoa habilitada confirma a composição daquela competência. Pepper retoma o mesmo item para conciliar e preparar a solicitação para o Financeiro. A revisão de meses futuros depende da regra da série e da evidência de vigência.
 
 ## Catálogo proposto de atuação
 

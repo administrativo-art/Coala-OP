@@ -32,7 +32,7 @@ export async function runPepperInbox(now = new Date()) {
   const globalEnabled = config.get("pepperExecutionEnabled") === true;
   const executionConfigured = globalEnabled || rules.some(rule => rule.inboxApproval
     && today >= rule.validFrom && today <= rule.validUntil);
-  if (globalEnabled) await retryPepperNotices();
+  await retryPepperNotices(!globalEnabled);
   const windowStart = new Date(now.getTime() - SCAN_WINDOW_MS).toISOString();
   const cursorRef = financialDbAdmin.collection("financialSystemState").doc(`pepper-scan_${WORKSPACE_ID}`);
   const position = (await cursorRef.get()).get("position");
@@ -46,7 +46,7 @@ export async function runPepperInbox(now = new Date()) {
     const message = { ...doc.data(), id: doc.id } as FinancialInboxMessage;
     const candidate = pepperCase(message, today, rules);
     if (!candidate) return [];
-    const execute = candidate.rule !== null && canExecutePepperRule(globalEnabled, candidate.rule, message.id);
+    const execute = candidate.rule !== null && canExecutePepperRule(globalEnabled, candidate.rule, message.id, today);
     const ref = financialDbAdmin.collection("financialSystemState").doc(`pepper-review-outcome_${doc.id}`);
     const fingerprint = createHash("sha256")
       .update(JSON.stringify([PEPPER_MODEL, PEPPER_EFFORT, execute, message.updatedAt, candidate])).digest("hex");
@@ -145,7 +145,7 @@ export async function resumePepperReview(messageId: string) {
   const message = { ...snapshot.data(), id: snapshot.id } as FinancialInboxMessage;
   const rules = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
   const candidate = pepperCase(message, today, rules);
-  if (!candidate?.rule || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, candidate.rule, messageId)) {
+  if (!candidate?.rule || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, candidate.rule, messageId, today)) {
     return { status: "pending" as const };
   }
   const kind = candidate.provisionedAmountCents !== undefined ? "amount"
