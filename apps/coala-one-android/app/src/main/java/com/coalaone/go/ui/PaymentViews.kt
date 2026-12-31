@@ -459,7 +459,7 @@ private fun paymentSteps(item: PaymentItem): List<Pair<String, String>> = listOf
 }
 
 /** The archived PDF, drawn inside the app; the temporary copy is deleted as soon as it is read. */
-@Composable private fun PaymentPdf(bytes: ByteArray) {
+@Composable internal fun PaymentPdf(bytes: ByteArray) {
     val context = LocalContext.current
     val pages by produceState<List<Bitmap>?>(initialValue = null, bytes) {
         value = withContext(Dispatchers.IO) {

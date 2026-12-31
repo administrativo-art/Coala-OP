@@ -20,6 +20,7 @@
     {"collectionGroup": "cashWithdrawalEvidence", "queryScope": "COLLECTION", "fields": [{"fieldPath": "source.operatorId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
     {"collectionGroup": "financialInboxMessages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "submittedBy.userId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
     {"collectionGroup": "pepperReviews", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
+    {"collectionGroup": "pepperReviews", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "pendingField", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
     {"collectionGroup": "financialInboxMessages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "receivedAt", "order": "ASCENDING"}]},
 
     { "collectionGroup": "events", "queryScope": "COLLECTION_GROUP", "fields": [
@@ -642,6 +643,7 @@
       ]
     },
     {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "provisionSeriesKey", "order": "ASCENDING"}, {"fieldPath": "provisionCompetence", "order": "ASCENDING"}]},
+    {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "provisionSeriesKey", "order": "ASCENDING"}]},
     {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "payrollEarningType", "order": "ASCENDING"}, {"fieldPath": "provisionType", "order": "ASCENDING"}, {"fieldPath": "employeeId", "order": "ASCENDING"}]},
     {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "payrollEarningType", "order": "ASCENDING"}, {"fieldPath": "provisionType", "order": "ASCENDING"}, {"fieldPath": "employeeUserId", "order": "ASCENDING"}]},
     {"collectionGroup":"operators","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"kioskId","order":"ASCENDING"},{"fieldPath":"closureDate","order":"ASCENDING"},{"fieldPath":"operatorId","order":"ASCENDING"}]},

@@ -21,11 +21,16 @@ import kotlinx.serialization.ExperimentalSerializationApi
     val status: String = "", val origin: String? = null, val attentionReason: String? = null, val payeeNote: String? = null,
     val units: List<String> = emptyList(), val category: String? = null, val competence: String? = null, val supplier: String? = null, val statementMatched: Boolean = false)
 @Serializable data class PepperCenter(val id: String, val name: String)
-@Serializable data class PepperReview(val id: String, val version: Int, val description: String, val competence: String, val centers: List<PepperCenter>)
+@Serializable data class PepperReview(val id: String, val version: Int, val description: String, val competence: String, val centers: List<PepperCenter>, val amount: PepperAmountReview? = null)
+@Serializable data class PepperAmountReview(val billedCents: Long, val dueDate: String, val fixedLabel: String, val variableLabel: String, val current: PepperForecastAmounts, val future: List<PepperForecastAmounts> = emptyList(), val documentAvailable: Boolean = false, val expectedIdentityKind: String? = null, val expectedIdentityText: String? = null, val registeredAdjustment: PepperRegisteredAdjustment? = null)
+@Serializable data class PepperRegisteredAdjustment(val reference: String, val competence: String, val fixedCents: Long)
+@Serializable data class PepperForecastAmounts(val competence: String, val fixedCents: Long, val variableCents: Long)
 @Serializable data class PepperReviews(val reviews: List<PepperReview> = emptyList())
 @Serializable data class PepperAllocation(val resultCenterId: String, val percentageBasisPoints: Int)
 @Serializable data class PepperReviewAnswer(val version: Int, val apportionments: List<PepperAllocation>)
 @Serializable data class PepperReviewReply(val id: String, val answer: PepperReviewAnswer)
+@Serializable data class PepperAmountReply(val id: String, val answer: PepperAmountAnswer)
+@Serializable data class PepperAmountAnswer(val version: Int, val fixedCents: Long, val variableCents: Long, val futureFrom: String? = null, val futureEvidence: String? = null, val identityEvidence: String? = null, val futureEvidenceReference: String? = null)
 @Serializable data class PepperReviewResult(val status: String)
 @Serializable data class PaymentList(val payments: List<PaymentItem> = emptyList(), val truncated: Boolean = false)
 /** What the server allows on this payment right now: "authorize", "authorize_and_submit" or "submit". */

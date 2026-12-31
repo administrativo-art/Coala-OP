@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pepperCase, pepperExpenseMatches, pepperRulesSchema, type PepperRule } from "../../src/features/financial/inbox/pepper-policy";
+import { pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperExpenseMatches, pepperRulesSchema, type PepperRule } from "../../src/features/financial/inbox/pepper-policy";
 import type { FinancialInboxMessage } from "../../src/features/financial/inbox/types";
 
 const barcode = "10491158171700010004400014406375415900000146798";
@@ -39,6 +39,26 @@ test("a regra recusa duplicidade e rateio que não soma 100%", () => {
     { resultCenterId: "A", percentageBasisPoints: 3000 },
     { resultCenterId: "B", percentageBasisPoints: 6000 },
   ] }]).success, false);
+});
+
+test("a revisão de valor seleciona um único PDF da cobrança com a mesma evidência", () => {
+  const pdf = { ...linked.attachments[0]!, contentType: "application/pdf", size: 500,
+    storagePath: "financial-inbox/workspace/charge/attachments/boleto.pdf" };
+  const message = { ...linked, id: "charge", workspaceId: "workspace", attachments: [pdf] };
+  assert.deepEqual(pepperAmountDocument(message), { storagePath: pdf.storagePath, sha256: pdf.sha256, text: "", needsTextVerification: false });
+  assert.equal(pepperAmountDocument({ ...message, attachments: [pdf, pdf] }), null);
+  assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, storagePath: pdf.storagePath.replace("/workspace/", "/other/") }] }), null);
+  assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, extractedHints: { ...pdf.extractedHints!, amountCents: 123 } }] }), null);
+});
+
+test("a série sem conta exige uma referência inequívoca do documento", () => {
+  const configured: PepperRule = { ...rule, operations: ["reconcile_forecast"], customerAccount: null,
+    amountReview: { seriesKey: "teste:loja", fixedAccountPlanId: "account", variableAccountPlanId: "energy", maxDifferenceCents: 10_000,
+      identityAnchor: { kind: "unit_on_document", text: "Quiosque Sintético A12" } } };
+  assert.equal(pepperRulesSchema.safeParse([configured]).success, true);
+  assert.equal(pepperAmountIdentityMatches("Endereço: Quiosque Sintetico A12", configured), true);
+  assert.equal(pepperAmountIdentityMatches("Endereço: Quiosque Sintetico A123", configured), false);
+  assert.equal(pepperAmountIdentityMatches("Apenas o nome do fornecedor", configured), false);
 });
 
 test("previsão inequívoca é conciliável e ambiguidade nunca cria despesa", () => {

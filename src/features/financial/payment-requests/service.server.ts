@@ -427,6 +427,7 @@ type PepperPreparationScope = {
   expectedMessageUpdatedAt: string;
   case: PepperCase;
   rule: PepperRule;
+  confirmedAllocations?: { accountPlanId: string; amountCents: number }[];
   authorize: (transaction: FirebaseFirestore.Transaction) => Promise<void>;
   commit: (transaction: FirebaseFirestore.Transaction, orderId: string) => void;
 };
@@ -456,6 +457,15 @@ export async function createInboxBarcodePaymentRequest(input: {
   function checkExpense(expense: FirebaseFirestore.DocumentData) {
     if (pepper && !pepperExpenseMatches(expense, pepper.rule, pepper.case, "pending")) {
       throw paymentRequestError("A despesa diverge da regra de preparação.");
+    }
+    if (pepper?.confirmedAllocations) {
+      const allocations = expense.accountAllocations;
+      if (expense.hasAccountAllocations !== true || !Array.isArray(allocations)
+        || allocations.length !== pepper.confirmedAllocations.length || !pepper.confirmedAllocations.every(expected =>
+          allocations.some(row => row?.accountPlanId === expected.accountPlanId
+            && typeof row.amount === "number" && Math.abs(row.amount * 100 - expected.amountCents) < 0.000001))) {
+        throw paymentRequestError("Os componentes da despesa divergem da confirmação registrada.");
+      }
     }
     if (scope !== "service-approved-inbox" && !("kind" in scope)) assertFinancialExpenseScope(scope, expense);
   }
