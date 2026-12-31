@@ -28,7 +28,7 @@ A conciliação desta rotina é da cobrança com a previsão, a despesa ou a obr
 
 A cobrança permanece em **Precisa de resposta** com o motivo, a evidência disponível e os campos ainda necessários. A pessoa toca no aviso, abre a cobrança autenticada e responde só aos campos indicados. Ao confirmar, o backend valida a resposta, registra autor, data e versão da cobrança e retoma Pepper naquele item. A resposta vale para a cobrança atual. Uma regra reutilizável para cobranças futuras segue a configuração financeira própria.
 
-O primeiro formulário publicado é o rateio. Ele inclui os centros autorizados pela regra, valida que a divisão soma 100% e retoma aquela cobrança ao salvar. A implementação local da revisão de valor trata duas apropriações contábeis em uma previsão recorrente. Documento ou identidade conflitantes continuam em revisão na Caixa.
+O primeiro formulário publicado é o rateio. Ele inclui os centros autorizados pela regra, valida que a divisão soma 100% e retoma aquela cobrança ao salvar. A revisão individual também pode apresentar as rubricas separadas do demonstrativo, com as contas aprovadas para aquela cobrança. Documento ou identidade conflitantes continuam em revisão na Caixa.
 
 Todos os usuários podem receber avisos do Coala Go conforme o assunto, suas atribuições e o acesso ao item. A configuração proposta fica em **Usuários e Permissões → Perfis → Notificações**. Em 30/12/2026, o usuário definiu estes casos.
 
@@ -45,7 +45,9 @@ O conteúdo do push é genérico e o detalhe aparece após login e nova verifica
 
 A simulação inicial verifica os motivos e o que Pepper executaria depois da resposta. A resolução móvel exige a tela, contratos e teste de ponta a ponta separados do horário da rotina.
 
-A aprovação individual de uma revisão de valor mantém os demais casos sob a configuração geral. O piloto exige a provisão existente, o PDF arquivado com identidade demonstrável e os dois componentes da apropriação. O administrador valida a regra da cobrança. A pessoa habilitada confirma a composição daquela competência. Pepper retoma o mesmo item para conciliar e preparar a solicitação para o Financeiro. A revisão de meses futuros depende da regra da série e da evidência de vigência.
+A aprovação individual de uma revisão de valor mantém os demais casos sob a configuração geral. O piloto exige a provisão existente e o PDF arquivado com identidade demonstrável. O administrador valida a regra da cobrança e a pessoa habilitada confirma a composição daquela competência. Pepper retoma o mesmo item para conciliar e preparar a solicitação para o Financeiro. A revisão de meses futuros depende da regra da série e da evidência de vigência.
+
+Na aprovação individual com rubricas discriminadas, o Astra compara o demonstrativo com até três competências pagas da mesma série e unidade. A resposta referencia valores impressos. O Coala valida soma, aliases das rubricas, contas analíticas, versões do PDF e o estado da previsão. A tela apresenta as rubricas separadas e exige nova confirmação ao substituir uma revisão aberta.
 
 ## Catálogo proposto de atuação
 

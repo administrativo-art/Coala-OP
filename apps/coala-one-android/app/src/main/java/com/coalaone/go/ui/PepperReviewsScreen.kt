@@ -150,6 +150,18 @@ private fun PepperAmountFields(review: PepperReview, busy: Boolean, onConfirm: (
         ).filter { it.first == expectedIdentity }, identityEvidence, !busy) { identityEvidence = it }
     }
     Text("Confirme os componentes deste boleto", style = MaterialTheme.typography.titleSmall)
+    if (amount.documentComponents.isNotEmpty()) {
+        amount.documentComponents.forEach { component -> Text("${component.label} · ${money(component.cents)}") }
+        val complete = amount.documentComponents.size >= 2 && amount.documentComponents.all { it.cents > 0 }
+            && amount.documentComponents.sumOf { it.cents } == amount.billedCents
+        Action("Confirmar este boleto", busy = busy, enabled = complete && (expectedIdentity == null || identityEvidence == expectedIdentity)) {
+            onConfirm(PepperAmountAnswer(
+                review.version, amount.documentComponents[0].cents, amount.documentComponents[1].cents,
+                identityEvidence = identityEvidence.takeIf { it.isNotBlank() }, documentComponentsConfirmed = true,
+            ))
+        }
+        return
+    }
     PepperMoneyField(review.version, "${amount.fixedLabel} · previsto ${money(amount.current.fixedCents)}", busy) {
         fixed = it
         if (it == amount.current.fixedCents || it == null) futureFrom = ""
