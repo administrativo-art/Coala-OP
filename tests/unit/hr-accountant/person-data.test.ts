@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { planAccountantPersonCorrection, releaseCopiedAnswers } from '../../../src/features/hr/accountant/person-data';
+import { keepTypedFields } from '../../../src/features/hr/accountant/typed-draft';
 
 const answers = { fullName: 'Pessoa Sintética', cpf: '11144477735', maritalStatus: 'Solteiro(a)' };
 const process = (extra: Record<string, unknown> = {}) => ({
@@ -72,6 +73,29 @@ test('não altera o cadastro fora da etapa, com ficha aprovada, com conta criada
   refused(planAccountantPersonCorrection(process({ personProvisioning: { uid: 'user-1' } }), change), 409);
   refused(planAccountantPersonCorrection(process({ identityCorrection: { status: 'authorized' } }), change), 409);
   refused(planAccountantPersonCorrection(process({ fieldCorrections: [{ id: 'fullName', status: 'requested' }] }), change), 409);
+});
+
+test('com o envio ao contador em andamento nada é gravado; reserva vencida não trava', () => {
+  const now = Date.parse('2026-12-31T12:00:00Z');
+  const sending = (at: string) => process({ accountantWorkflow: { formData: {}, emailSending: { at } } });
+  refused(planAccountantPersonCorrection(sending('2026-12-31T11:59:00Z'), { employeeName: 'Pessoa Corrigida' }, now), 409);
+  refused(planAccountantPersonCorrection(sending('2026-12-31T11:59:00Z'), { jobFunction: 'Atendente' }, now), 409);
+  assert.ok(planAccountantPersonCorrection(sending('2026-12-31T11:00:00Z'), { employeeName: 'Pessoa Corrigida' }, now).ok);
+});
+
+test('com correção de nome/CPF liberada à pessoa, o estado civil também espera', () => {
+  refused(planAccountantPersonCorrection(process({ identityCorrection: { status: 'authorized' } }), { maritalStatus: 'Casado(a)' }), 409);
+});
+
+test('recarga com campo aberto mantém o digitado e atualiza o que outra pessoa corrigiu', () => {
+  assert.deepEqual(
+    keepTypedFields(
+      { jobFunction: 'Atendente digitado', employeeName: 'Nome Antigo' },
+      { jobFunction: 'Atendente', employeeName: 'Nome Antigo' },
+      { jobFunction: 'Atendente', employeeName: 'Nome Corrigido por Outra Pessoa' },
+    ),
+    { jobFunction: 'Atendente digitado', employeeName: 'Nome Corrigido por Outra Pessoa' },
+  );
 });
 
 test('guia do ASO ainda não enviada é refeita; ASO aprovado não muda', () => {

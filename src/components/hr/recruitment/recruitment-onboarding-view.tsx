@@ -26,6 +26,7 @@ import { canUpdateExpectedAdmissionDate } from '@/features/hr/onboarding-lifecyc
 import { resolveTransportVoucherServiceStatus } from '@/features/hr/onboarding/benefit-service-status';
 import { formatBrlCurrency, parseBrlCurrency } from '@/features/hr/compensation/brl-currency';
 import { isAutomaticAccountantDocument } from '@/features/hr/accountant/document-selection';
+import { keepTypedFields } from '@/features/hr/accountant/typed-draft';
 import { isPersonFormField } from '@/features/hr/accountant/person-data';
 import { accountantSentVersionOutdated } from '@/features/hr/accountant/sent-version';
 import { AccountantStage, type AccountantStageField } from '@/features/hr/accountant/accountant-stage';
@@ -2224,16 +2225,26 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     );
   }, [jobFunctions, roles, selectedProcess]);
 
-  const accountantDraftProcessRef = useRef<string | undefined>(undefined);
+  const accountantDraftBaseRef = useRef<{ processId?: string; salary: string; text: ReturnType<typeof accountantFormTextDraftFrom> } | null>(null);
   useEffect(() => {
-    const sameProcess = accountantDraftProcessRef.current === selectedProcess?.id;
-    accountantDraftProcessRef.current = selectedProcess?.id;
-    // Uma recarga dos dados no mesmo processo não apaga a correção que o RH está digitando.
-    if (sameProcess && accountantFormEditing) return;
-    if (!sameProcess) setAccountantFormEditing(false);
     const monthlySalary = selectedProcess?.monthlySalary ?? selectedProcess?.accountantWorkflow?.formData?.monthlySalary;
-    setAccountantSalaryDraft(typeof monthlySalary === 'number' && monthlySalary > 0 ? formatBrlCurrency(monthlySalary) : '');
-    setAccountantFormTextDraft(accountantFormTextDraftFrom(selectedProcess, roles, jobFunctions));
+    const saved = {
+      processId: selectedProcess?.id,
+      salary: typeof monthlySalary === 'number' && monthlySalary > 0 ? formatBrlCurrency(monthlySalary) : '',
+      text: accountantFormTextDraftFrom(selectedProcess, roles, jobFunctions),
+    };
+    const previous = accountantDraftBaseRef.current;
+    accountantDraftBaseRef.current = saved;
+    const sameProcess = previous?.processId === saved.processId;
+    if (!sameProcess) setAccountantFormEditing(false);
+    // Uma recarga dos dados no mesmo processo não apaga a correção que o RH está digitando.
+    if (previous && sameProcess && accountantFormEditing) {
+      setAccountantSalaryDraft(draft => draft !== previous.salary ? draft : saved.salary);
+      setAccountantFormTextDraft(draft => keepTypedFields(draft, previous.text, saved.text));
+      return;
+    }
+    setAccountantSalaryDraft(saved.salary);
+    setAccountantFormTextDraft(saved.text);
   }, [accountantFormEditing, jobFunctions, roles, selectedProcess]);
 
   useEffect(() => {

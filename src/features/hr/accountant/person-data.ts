@@ -1,3 +1,4 @@
+import { accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
 import { ONBOARDING_MARITAL_STATUSES } from '@/features/hr/onboarding/marital-status';
 import { isValidCpf } from '@/lib/hr/employee-document-match';
 import { readFieldCorrections } from '@/lib/hr/onboarding-field-corrections';
@@ -61,8 +62,13 @@ type Correction =
 export function planAccountantPersonCorrection(
   process: Record<string, unknown>,
   data: Record<string, string>,
+  now = Date.now(),
 ): Correction {
   const workflow = record(process.accountantWorkflow);
+  // O e-mail em andamento leva o formulário antigo: nenhum dado muda até ele sair.
+  if (accountantSendInProgress(workflow, now)) {
+    return { ok: false, status: 409, error: 'O envio ao contador está em andamento. Aguarde terminar antes de corrigir.' };
+  }
   const stored = record(workflow.formData);
   const hasAnswers = Boolean(process.publicFormAnswers);
   const answers = record(process.publicFormAnswers);
@@ -102,7 +108,8 @@ export function planAccountantPersonCorrection(
     return { ok: false, status: 409, error: 'A pessoa já tem conta no sistema. Corrija pelo cadastro do colaborador.' };
   }
   const identity = cadastroFields.some(field => field === 'fullName' || field === 'cpf');
-  if ((identity && record(process.identityCorrection).status === 'authorized')
+  // Com a correção liberada, a pessoa reenvia o formulário inteiro e sobrescreveria qualquer um destes campos.
+  if (record(process.identityCorrection).status === 'authorized'
     || readFieldCorrections(process).some(entry => cadastroFields.includes(entry.id))) {
     return { ok: false, status: 409, error: 'Há uma correção deste dado aberta com a pessoa. Conclua-a antes de alterar.' };
   }

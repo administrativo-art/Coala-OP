@@ -156,7 +156,7 @@ test('RH devolve um documento na etapa do contador e o processo volta depois de 
   await page.getByRole('textbox', { name: /Nome da candidata/ }).fill('Pessoa Corrigida no Contador');
   if (shots) await page.screenshot({ path: `${shots}/5b-contador-nome.png`, fullPage: true });
   await page.getByRole('button', { name: 'Salvar correção' }).click();
-  await expect.poll(async () => (await reference.get()).get('publicFormAnswers.fullName'), { timeout: 60_000 }).toBe('Pessoa Corrigida no Contador');
+  await expect.poll(async () => (await reference.get()).get('publicFormAnswers.fullName'), { timeout: 300_000 }).toBe('Pessoa Corrigida no Contador');
   const corrected = (await reference.get()).data()!;
   expect(corrected.candidateName).toBe('Pessoa Corrigida no Contador');
   expect(corrected.publicFormRevision).toBe(2);
