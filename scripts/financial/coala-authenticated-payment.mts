@@ -95,6 +95,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts find --email EMAIL --query TEXTO --view work|identified [--cursor CURSOR]
   npx tsx scripts/financial/coala-authenticated-payment.mts inspect --email EMAIL --id INBOX_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts analyze --email EMAIL --id INBOX_ID
+  npx tsx scripts/financial/coala-authenticated-payment.mts pepper-review-approve --email EMAIL --id INBOX_ID --manifest JSON --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts recognize-expense-boleto --email EMAIL --id INBOX_ID --expense-id EXPENSE_ID --request-id REQUEST_ID --sha256 HASH [--installment-number N] [--confirm-inbox-treatment]
   npx tsx scripts/financial/coala-authenticated-payment.mts link-forecast --email EMAIL --id INBOX_ID --provision-id EXPENSE_ID --amount-cents CENTAVOS --due-date AAAA-MM-DD --competence AAAA-MM --barcode CODIGO_COMPLETO --supplier-name NOME [--supplier-tax-id CNPJ] [--fiscal-kind das|dare|darf|dctfweb|municipal_tax --collector-name NOME --taxpayer-name NOME --taxpayer-tax-id CNPJ] [--account-allocations-file JSON] --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts link-expense --email EMAIL --id INBOX_ID --expense-id EXPENSE_ID --account-plan-id CONTA --result-center-id CENTRO --amount-cents CENTAVOS --due-date AAAA-MM-DD --competence AAAA-MM --barcode CODIGO_COMPLETO --supplier-name NOME [--supplier-tax-id CNPJ] [--fiscal-kind das|dare|darf|dctfweb|municipal_tax --collector-name NOME --taxpayer-name NOME --taxpayer-tax-id CNPJ] [--apportionments-file JSON] --confirm-financial-actions
@@ -813,7 +814,7 @@ async function runSalaryPixCommand(command: string, email: string) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (![...salaryPixCommands, "inter-statement-review", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "supplier-pix-record-check", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (![...salaryPixCommands, "inter-statement-review", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "pepper-review-approve", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "supplier-pix-record-check", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -1389,6 +1390,29 @@ async function main() {
     if (!/^[a-zA-Z0-9_-]{8,170}$/.test(id)) throw new PaymentCliError("ID da cobrança inválido.");
     const result = await coalaAnalyzeInbox(await commandToken(email), id);
     stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
+  if (command === "pepper-review-approve") {
+    if (!process.argv.includes("--confirm-financial-actions")) {
+      throw new PaymentCliError("Confirme a abertura da revisão individual com --confirm-financial-actions.");
+    }
+    const id = requireOption("id");
+    if (!/^[A-Za-z0-9_-]{1,143}$/.test(id)) throw new PaymentCliError("ID da cobrança inválido.");
+    const manifest = await jsonFile(requireOption("manifest"));
+    const response = await paymentCliFetch(`${COALA_URL}/api/financial/inbox/${encodeURIComponent(id)}/pepper-review`, {
+      method: "POST", headers: { Authorization: `Bearer ${await commandToken(email)}`, "Content-Type": "application/json" },
+      body: JSON.stringify(manifest), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(45_000),
+    });
+    if (!response.ok) {
+      const payload = await paymentCliJson<{ error?: { message?: string } }>(response).catch(() => null);
+      const detail = payload?.error?.message?.slice(0, 240);
+      throw new PaymentCliError(`A revisão individual não foi confirmada (HTTP ${response.status}).${detail ? ` ${detail}` : ""}`);
+    }
+    const result = await paymentCliJson<{ id?: string; status?: string }>(response);
+    if (result.id !== id || !["open", "pending", "answered", "prepared"].includes(result.status ?? "")) {
+      throw new PaymentCliError("O Coala não confirmou a revisão esperada. Consulte a Caixa antes de tentar novamente.");
+    }
+    stdout.write(`${JSON.stringify({ id, status: result.status })}\n`);
     return;
   }
   if (command === "recognize-expense-boleto") {
