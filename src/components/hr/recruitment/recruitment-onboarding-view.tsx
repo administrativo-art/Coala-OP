@@ -26,6 +26,8 @@ import { canUpdateExpectedAdmissionDate } from '@/features/hr/onboarding-lifecyc
 import { resolveTransportVoucherServiceStatus } from '@/features/hr/onboarding/benefit-service-status';
 import { formatBrlCurrency, parseBrlCurrency } from '@/features/hr/compensation/brl-currency';
 import { isAutomaticAccountantDocument } from '@/features/hr/accountant/document-selection';
+import { accountantSentVersionOutdated } from '@/features/hr/accountant/sent-version';
+import { AccountantStage, type AccountantStageField } from '@/features/hr/accountant/accountant-stage';
 import { isPreviewableDocumentContentType } from '@/features/hr/documents/preview-content-type';
 import { pdvPendingPasswordMessage } from '@/lib/hr/onboarding-integrations';
 import { ONBOARDING_HEALTH_META, resolveOnboardingOperationalStatus, sortOnboardingProcesses, type OnboardingHealth, type OnboardingSortMode } from '@/features/hr/onboarding/operational-status';
@@ -34,13 +36,13 @@ import { clinicLocationFromConfig, clinicLocationLabel } from '@/features/hr/aso
 import { ASO_GUIDE_TEMPLATE_VERSION } from '@/features/hr/aso/guide-version';
 import { shouldPollAsoPayment } from '@/features/hr/aso/payment-status';
 import { OnboardingProductionLine } from '@/features/hr/onboarding/production-line';
-import { OnboardingDetailNavigation, onboardingConceptualStageNumber } from '@/features/hr/onboarding/detail-navigation';
+import { OnboardingDetailNavigation } from '@/features/hr/onboarding/detail-navigation';
 import { OnboardingDocumentWorkbench } from '@/features/hr/onboarding/document-workbench';
 import { readHrJsonResponse } from '@/features/hr/lib/client-response';
 import { applicableOnboardingDocuments, isOnboardingDocumentRequired, presentOnboardingDocumentForAnswers } from '@/features/hr/onboarding/document-applicability';
 import { allowedOnboardingResubmissionDocuments, isOnboardingDocumentResubmission, onboardingPublicLinkExpiresAt, onboardingPublicLinkExpired, onboardingPublicLinkExtensionUsed, onboardingDocumentsToReturn, onboardingCtpsReturnable, onboardingFieldsReturnable, onboardingResubmissionOpen, onboardingInviteRenewable } from '@/lib/hr/onboarding-public-link';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
-import { UserPlus, Mail, FileText, Calendar, Clock, CheckCircle2, XCircle, ArrowRight, Loader2, X, Trash2, AlertTriangle, Briefcase, ChevronDown, ChevronRight, Paperclip, Archive, Plus, Pencil, FolderOpen, Copy, ArrowLeft, Users, RotateCw, Download, Send, Eye, Wallet, RefreshCw, GraduationCap, Check, FileCheck2, Info, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { UserPlus, Mail, FileText, Calendar, Clock, CheckCircle2, XCircle, ArrowRight, Loader2, X, Trash2, AlertTriangle, Briefcase, ChevronDown, Archive, Plus, Pencil, FolderOpen, Copy, ArrowLeft, Users, RotateCw, Download, Send, Eye, Wallet, RefreshCw, GraduationCap, Check, FileCheck2, Info, LockKeyhole, ShieldCheck } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { OnboardingFormPreview } from '@/components/hr/recruitment/onboarding-form-preview';
 import { SignatureParticipantCard } from '@/components/hr/recruitment/signature-participant-card';
@@ -541,21 +543,6 @@ function accountantFormTextDraftFrom(
     weeklyRest: storedText('weeklyRest') || 'Conforme escala',
     workSchedule: storedText('workSchedule') || jobFunction?.workSchedule || jobRole?.workSchedule || process.shiftDefinitionName || 'Não informada',
   };
-}
-
-function accountantCurrentStepNumber(process: OnboardingProcess) {
-  const workflow = process.accountantWorkflow;
-  const latestFormId = workflow?.latestFormId;
-  const formValidated = Boolean(
-    latestFormId
-    && workflow?.latestFormRequiresRegeneration !== true
-    && workflow?.formValidation?.documentId === latestFormId,
-  );
-  const documentsConfirmed = Boolean(
-    workflow?.email?.sentAt
-    || (formValidated && workflow?.documentSelection?.documentId === latestFormId),
-  );
-  return documentsConfirmed ? 3 : formValidated ? 2 : 1;
 }
 
 function getFinalizationDraft(process: OnboardingProcess | null): OnboardingFinalizationSettings {
@@ -1916,7 +1903,7 @@ export type OnboardingPageInfo = Record<OnboardingProcessScope, {
   cursorId: string | null;
 }>;
 
-export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, jobFunctions, units, shiftDefinitions, getToken, canManage, canViewAso, canManageAso, canViewAccountant, canManageAccountant, canViewSensitiveData, canViewSignatures, canGenerateDocuments, canReviewDocuments, canSendSignatures, onRefresh, onLoadMore, onProcessUpdated, onAsoPaymentUpdated, onAsoWorkflowUpdated }: {
+export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, jobFunctions, units, shiftDefinitions, getToken, canManage, canViewAso, canViewDocuments, canManageAso, canViewAccountant, canManageAccountant, canViewSensitiveData, canViewSignatures, canGenerateDocuments, canReviewDocuments, canSendSignatures, onRefresh, onLoadMore, onProcessUpdated, onAsoPaymentUpdated, onAsoWorkflowUpdated }: {
   processes: OnboardingProcess[];
   pageInfo: OnboardingPageInfo;
   loadingMoreScope: OnboardingProcessScope | null;
@@ -1927,6 +1914,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   getToken: () => Promise<string>;
   canManage: boolean;
   canViewAso: boolean;
+  canViewDocuments: boolean;
   canManageAso: boolean;
   canViewAccountant: boolean;
   canManageAccountant: boolean;
@@ -1981,7 +1969,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   const [accountantFormTextDraft, setAccountantFormTextDraft] = useState<AccountantFormTextDraft>(() => ({ ...EMPTY_ACCOUNTANT_FORM_TEXT_DRAFT }));
   const [accountantFormEditing, setAccountantFormEditing] = useState(false);
   const [accountantSelectedDocumentIds, setAccountantSelectedDocumentIds] = useState<string[]>([]);
-  const [accountantActiveStep, setAccountantActiveStep] = useState(1);
   const [expectedAdmissionDateDraft, setExpectedAdmissionDateDraft] = useState('');
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReasonDraft, setCancelReasonDraft] = useState('');
@@ -2053,7 +2040,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     setAsoPhaseIndex(null);
     setAsoCollapsed(false);
     setCandidateDataCollapsed(false);
-    setAccountantActiveStep(accountantCurrentStepNumber(requested));
     setView('detail');
   }, [processes, selectedId]);
 
@@ -2398,11 +2384,9 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
       const token = await getToken();
       const response = await fetch(`/api/hr/onboarding/${process.id}/accountant-form`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
       if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
-        const fallback = response.status === 503
+        await readHrJsonResponse(response, response.status === 503
           ? 'O serviço de geração de PDFs ficou temporariamente sem recursos. Tente novamente em instantes.'
-          : 'Falha ao gerar o formulário do contador.';
-        throw new Error(payload.error || fallback);
+          : 'Falha ao gerar o formulário do contador.');
       }
       const url = URL.createObjectURL(await response.blob());
       if (previewWindow) previewWindow.location.href = url;
@@ -2418,8 +2402,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     setAccountantActionBusy(action); setError(null);
     try {
       await apiFetch(`/api/hr/onboarding/${selectedProcess.id}/accountant-workflow`, getToken, { method: 'PATCH', body: JSON.stringify({ action, ...body }) });
-      if (action === 'validate_form') setAccountantActiveStep(2);
-      if (action === 'confirm_documents') setAccountantActiveStep(3);
       onRefresh();
       return true;
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Falha ao atualizar a etapa do contador.'); return false; }
@@ -2440,7 +2422,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
         body: formData,
       });
       await readHrJsonResponse(response, 'Falha ao anexar a Ficha de Registro.');
-      setAccountantActiveStep(3);
       setPhaseId('accountant');
       onRefresh();
       return true;
@@ -2452,15 +2433,9 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     }
   }
 
-  function toggleAccountantStep(step: number) {
-    setAccountantActiveStep(step);
-  }
-
   async function saveAccountantFormFields() {
-    if (!selectedProcess || !expectedAdmissionDateDraft) return;
-    if (canManageAccountantProcess && !accountantFormTextValid) return;
-    if (canManageAccountantProcess && canViewSensitiveData && (accountantSalaryDraftValue === null || !accountantSalaryDraftValid)) return;
-    const admissionDateChanged = expectedAdmissionDateDraft !== selectedProcess.expectedAdmissionDate?.slice(0, 10);
+    if (!selectedProcess || !accountantFieldsSavable) return;
+    const admissionDateChanged = expectedAdmissionDateDraft !== (selectedProcess.expectedAdmissionDate?.slice(0, 10) ?? '');
     const shouldRegenerateForm = admissionDateChanged || accountantSalaryDraftChanged || accountantFormTextChanged;
     if (admissionDateChanged) {
       if (!canEditExpectedAdmissionDate) return;
@@ -2477,12 +2452,15 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     }
     if (accountantFormTextChanged) {
       if (!canManageAccountantProcess) return;
-      const saved = await accountantAction('set_form_data', { formData: accountantFormTextDraft });
+      const changed = accountantChangedFormKeys.map((key) => [key, accountantFormTextDraft[key]]);
+      const saved = await accountantAction('set_form_data', { formData: Object.fromEntries(changed) });
       if (!saved) return;
     }
     if (accountantSalaryDraftValue !== null) setAccountantSalaryDraft(formatBrlCurrency(accountantSalaryDraftValue));
     setAccountantFormEditing(false);
-    if (shouldRegenerateForm) await generateAccountantForm(selectedProcess, { openPreview: false });
+    const formCanBeGenerated = maritalStatusIsInformed(accountantFormTextDraft.maritalStatus)
+      && (accountantSalaryReady || accountantSalaryDraftValid);
+    if (shouldRegenerateForm && formCanBeGenerated) await generateAccountantForm(selectedProcess, { openPreview: false });
   }
 
   async function openAccountantAsset(asset: 'form' | 'registry') {
@@ -2491,7 +2469,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     try {
       const token = await getToken();
       const response = await fetch(`/api/hr/onboarding/${selectedProcess.id}/accountant-workflow?asset=${asset}`, { headers: { Authorization: `Bearer ${token}` } });
-      if (!response.ok) { const payload = await response.json().catch(() => ({})); throw new Error(payload.error || 'Falha ao abrir o documento.'); }
+      if (!response.ok) await readHrJsonResponse(response, 'Falha ao abrir o documento.');
       const url = URL.createObjectURL(await response.blob()); if (previewWindow) previewWindow.location.href = url;
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (caught) { previewWindow?.close(); setError(caught instanceof Error ? caught.message : 'Falha ao abrir o documento.'); }
@@ -2758,7 +2736,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     setAsoPhaseIndex(null);
     setAsoCollapsed(false);
     setCandidateDataCollapsed(false);
-    setAccountantActiveStep(accountantCurrentStepNumber(process));
     setView('detail');
     const url = new URL(window.location.href);
     url.searchParams.set('process', process.id);
@@ -2774,7 +2751,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     setAsoPhaseIndex(null);
     setAsoCollapsed(false);
     setCandidateDataCollapsed(false);
-    setAccountantActiveStep(1);
     const url = new URL(window.location.href);
     url.searchParams.delete('process');
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
@@ -2965,7 +2941,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   }
 
   // ── Detail (drill-in) ─────────────────────────────────────────────────────
-  const progress = processDocProgress(selectedProcess);
   const answers = selectedProcess.publicFormAnswers;
   const currentStageId = selectedProcess.currentStage ?? selectedProcess.stages?.[0]?.id ?? null;
   const requestedActivePhaseId = phaseId ?? currentStageId;
@@ -3028,8 +3003,6 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     selectedProcess.status !== 'cancelled' && selectedProcess.status !== 'completed';
   const canEditExpectedAdmissionDate = canManage &&
     canUpdateExpectedAdmissionDate(selectedProcess);
-  const canEditAccountantFormFields = canEditExpectedAdmissionDate
-    || canManageAccountantProcess;
   const deliveryStatus = selectedProcess.accessProvisioning?.email?.status ?? 'not_sent';
   const emailDelivered = deliveryStatus === 'delivered';
   const emailDeliveryFailed = ['bounced', 'failed', 'complained', 'suppressed'].includes(deliveryStatus);
@@ -3273,11 +3246,10 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   )
     .map(document => presentOnboardingDocumentForAnswers(document, answers))
     .filter(document => document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION');
-  const accountantRequiredDocuments = reviewDocuments.filter(isOnboardingDocumentRequired);
+  const accountantRequiredDocuments = reviewDocuments.filter(document => isOnboardingDocumentRequired(document) || Boolean(document.accountantReturnedAt));
   const accountantAttachedDocuments = reviewDocuments.filter(document => hasAuditableDocumentFile(document) && document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION');
   const accountantAutomaticDocuments = accountantAttachedDocuments.filter(document => isAutomaticAccountantDocument(document) && document.status === 'approved');
   const accountantOptionalDocuments = accountantAttachedDocuments.filter(document => !isAutomaticAccountantDocument(document));
-  const accountantSelectableDocuments = accountantOptionalDocuments.filter(document => document.status === 'approved');
   const accountantDocumentsReady = accountantRequiredDocuments.every(document => document.status === 'approved');
   const accountantAsoReady = selectedProcess.asoWorkflow?.asoDocument?.status === 'approved';
   const accountantAdmissionDateReady = Boolean(selectedProcess.expectedAdmissionDate);
@@ -3291,7 +3263,55 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   const accountantSavedFormText = accountantFormTextDraftFrom(selectedProcess, roles, jobFunctions);
   const accountantFormTextValid = ACCOUNTANT_FORM_TEXT_FIELDS.every((key) => accountantFormTextDraft[key].trim().length > 0)
     && maritalStatusIsInformed(accountantFormTextDraft.maritalStatus);
-  const accountantFormTextChanged = ACCOUNTANT_FORM_TEXT_FIELDS.some((key) => accountantFormTextDraft[key].trim() !== accountantSavedFormText[key].trim());
+  const accountantChangedFormKeys = ACCOUNTANT_FORM_TEXT_FIELDS.filter((key) => accountantFormTextDraft[key].trim() !== accountantSavedFormText[key].trim());
+  const accountantFormTextChanged = accountantChangedFormKeys.length > 0;
+  // Cada dado é corrigido sozinho: só o que mudou precisa estar válido para salvar.
+  const accountantSavedAdmissionDate = selectedProcess.expectedAdmissionDate?.slice(0, 10) ?? '';
+  const accountantSavedSalary = typeof accountantConfiguredSalary === 'number' && accountantConfiguredSalary > 0
+    ? formatBrlCurrency(accountantConfiguredSalary) : '';
+  const accountantFieldsSavable = Boolean(expectedAdmissionDateDraft || !accountantSavedAdmissionDate)
+    && accountantChangedFormKeys.every((key) => accountantFormTextDraft[key].trim().length > 0
+      && (key !== 'maritalStatus' || maritalStatusIsInformed(accountantFormTextDraft[key])))
+    && (!accountantSalaryDraft.trim() || accountantSalaryDraftValid);
+  const accountantStageFields: AccountantStageField[] = [
+    ...ACCOUNTANT_FORM_TEXT_FIELD_CONFIG.map((field): AccountantStageField => ({
+      key: field.key,
+      label: field.label,
+      saved: accountantSavedFormText[field.key],
+      draft: accountantFormTextDraft[field.key],
+      input: field.wide ? 'textarea' : field.options ? 'select' : 'text',
+      options: field.options,
+      editable: canManageAccountantProcess,
+      onChange: value => setAccountantFormTextDraft(previous => ({ ...previous, [field.key]: value })),
+      onBlur: field.key === 'employerCnpj'
+        ? () => setAccountantFormTextDraft(previous => ({ ...previous, employerCnpj: CnpjValidator.format(previous.employerCnpj) }))
+        : field.key === 'employeeCpf'
+          ? () => setAccountantFormTextDraft(previous => ({ ...previous, employeeCpf: formatOnboardingCpf(previous.employeeCpf) }))
+          : undefined,
+      onReset: () => setAccountantFormTextDraft(previous => ({ ...previous, [field.key]: accountantSavedFormText[field.key] })),
+    })),
+    {
+      key: 'expectedAdmissionDate',
+      label: 'Data de admissão',
+      saved: accountantSavedAdmissionDate ? formatOnboardingDateOnly(selectedProcess.expectedAdmissionDate) : '',
+      draft: expectedAdmissionDateDraft,
+      input: 'date',
+      editable: canEditExpectedAdmissionDate,
+      onChange: setExpectedAdmissionDateDraft,
+      onReset: () => setExpectedAdmissionDateDraft(accountantSavedAdmissionDate),
+    },
+    ...(canViewSensitiveData ? [{
+      key: 'monthlySalary',
+      label: 'Remuneração mensal',
+      saved: accountantSavedSalary,
+      draft: accountantSalaryDraft,
+      input: 'text' as const,
+      editable: canManageAccountantProcess,
+      onChange: setAccountantSalaryDraft,
+      onBlur: () => { if (accountantSalaryDraftValue !== null) setAccountantSalaryDraft(formatBrlCurrency(accountantSalaryDraftValue)); },
+      onReset: () => setAccountantSalaryDraft(accountantSavedSalary),
+    }] : []),
+  ];
   const accountantPrerequisitesReady = accountantDocumentsReady && accountantAsoReady && accountantAdmissionDateReady && accountantSalaryReady;
   const accountantFormRequiresRegeneration = selectedProcess.accountantWorkflow?.latestFormRequiresRegeneration === true;
   const accountantFormValidated = Boolean(
@@ -3301,16 +3321,17 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     && selectedProcess.accountantWorkflow.formValidation?.documentId === selectedProcess.accountantWorkflow.latestFormId,
   );
   const confirmedAccountantDocumentIds = selectedProcess.accountantWorkflow?.documentSelection?.selectedDocumentIds ?? [];
-  const currentAccountantDocumentIds = [...accountantSelectedDocumentIds].sort();
-  const accountantDocumentSelectionConfirmed = Boolean(
-    selectedProcess.accountantWorkflow?.email?.sentAt
-    || (
-      accountantFormValidated
-      && selectedProcess.accountantWorkflow?.documentSelection?.documentId === selectedProcess.accountantWorkflow?.latestFormId
-      && confirmedAccountantDocumentIds.length === currentAccountantDocumentIds.length
-      && [...confirmedAccountantDocumentIds].sort().every((documentId, index) => documentId === currentAccountantDocumentIds[index])
-    ),
+  // Opcional que perdeu a aprovação sai da seleção: o servidor recusaria e não há caixa para desmarcar.
+  const accountantSelectedIds = accountantSelectedDocumentIds.filter(id => accountantOptionalDocuments.some(document => document.id === id && document.status === 'approved'));
+  const currentAccountantDocumentIds = [...accountantSelectedIds].sort();
+  const accountantSelectionCurrent = Boolean(
+    accountantFormValidated
+    && selectedProcess.accountantWorkflow?.documentSelection?.documentId === selectedProcess.accountantWorkflow?.latestFormId
+    && confirmedAccountantDocumentIds.length === currentAccountantDocumentIds.length
+    && [...confirmedAccountantDocumentIds].sort().every((documentId, index) => documentId === currentAccountantDocumentIds[index]),
   );
+  // Depois do envio a etapa segue liberada para receber a ficha, mesmo que o formulário mude.
+  const accountantDocumentSelectionConfirmed = Boolean(selectedProcess.accountantWorkflow?.email?.sentAt) || accountantSelectionCurrent;
   const asoWorkflow = selectedProcess.asoWorkflow;
   const asoRequest = asoWorkflow?.requestValidation;
   const asoProcessStarted = Boolean(asoWorkflow?.startedAt);
@@ -3751,69 +3772,45 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
       </div>
 
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_8px_30px_-14px_rgba(15,23,42,0.2)]">
-        <div className="flex flex-wrap items-start justify-between gap-5 border-b border-slate-100 p-6">
-          <div className="min-w-0">
-            <div className="flex flex-wrap gap-2">
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-[10.5px] font-black uppercase tracking-wide text-slate-600">
-                {ONBOARDING_STATUS_LABELS[selectedProcess.status] ?? selectedProcess.status}
-              </span>
-              <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10.5px] font-black uppercase tracking-wide ${selectedHealthMeta.badgeClass}`}>
-                <span className={`h-2 w-2 rounded-full ${selectedHealthMeta.dotClass}`} />
-                {selectedHealthMeta.label}
-              </span>
-              <span className={`rounded-full px-3 py-1 text-[10.5px] font-black uppercase tracking-wide ${
-                linkActive ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-400'
-              }`}>
-                {linkActive
-                  ? formatOnboardingLinkRemaining(selectedProcess, linkClock)
-                  : selectedProcess.status === 'cancelled' ? 'Link encerrado' : 'Prazo expirado'}
-              </span>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-100 px-5 py-3">
+          <span
+            className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl text-[14px] font-black text-white"
+            style={{ backgroundColor: accent }}
+          >
+            {profilePhotoUrl ? (
+              <img src={profilePhotoUrl} alt={selectedProcess.candidateName ?? 'Foto da candidata'} className="h-full w-full object-cover" />
+            ) : candidateInitials(selectedProcess.candidateName)}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-x-2.5">
+              <h2 className="text-lg font-black tracking-tight text-slate-900">{selectedProcess.candidateName ?? 'Candidato sem nome'}</h2>
+              <p className="text-[12.5px] font-medium text-slate-500">{selectedProcess.candidateEmail ?? 'E-mail não informado'}</p>
             </div>
-            <div className="mt-3.5 flex items-center gap-3">
-              <span
-                className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl text-[15px] font-black text-white"
-                style={{ backgroundColor: accent }}
-              >
-                {profilePhotoUrl ? (
-                  <img src={profilePhotoUrl} alt={selectedProcess.candidateName ?? 'Foto da candidata'} className="h-full w-full object-cover" />
-                ) : candidateInitials(selectedProcess.candidateName)}
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-xl font-black tracking-tight text-slate-900">{selectedProcess.candidateName ?? 'Candidato sem nome'}</h2>
-                <p className="mt-0.5 text-[13.5px] font-medium text-slate-500">{selectedProcess.candidateEmail ?? 'E-mail não informado'}</p>
-              </div>
-            </div>
-            <p className="mt-3 text-[13.5px] font-bold text-slate-600">
+            <p className="text-[12.5px] font-bold text-slate-600">
               {selectedProcess.jobRoleName ?? 'Cargo não informado'}
               {selectedProcess.functionName ? ` · ${selectedProcess.functionName}` : ''}
               {selectedProcess.unitName ? ` · ${selectedProcess.unitName}` : ''}
             </p>
-            <span className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-black ${selectedProcess.expectedAdmissionDate ? 'border-violet-200 bg-violet-50 text-violet-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <span className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-black ${selectedProcess.expectedAdmissionDate ? 'border-violet-200 bg-violet-50 text-violet-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
               <Calendar className="h-3.5 w-3.5 shrink-0" />
               Data de admissão: {formatOnboardingDateOnly(selectedProcess.expectedAdmissionDate)}
             </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
-              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Documentos</div>
-              <div className="mt-1 text-[19px] font-black text-emerald-600">{progress.approved}/{progress.total}</div>
-              <div className="text-[10px] font-semibold text-stone-400">aprovados</div>
-            </div>
-            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
-              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Etapa</div>
-              <div className="mt-1 text-[19px] font-black text-slate-950">{onboardingConceptualStageNumber(selectedProcess)}/7</div>
-              <div className="text-[10px] font-semibold text-stone-400">do processo</div>
-            </div>
-            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
-              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Parada</div>
-              <div className={`mt-1 text-[19px] font-black ${selectedOperationalStatus.daysInStage > 2 ? 'text-amber-600' : 'text-slate-950'}`}>{selectedOperationalStatus.daysInStage}d</div>
-              <div className="text-[10px] font-semibold text-stone-400">nesta etapa</div>
-            </div>
-            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
-              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Responsável</div>
-              <div className="mt-2 text-[13px] font-black text-slate-950">{selectedOperationalStatus.responsible === 'rh' ? 'RH' : selectedOperationalStatus.responsible === 'person' ? 'Pessoa' : selectedOperationalStatus.responsible === 'third_party' ? 'Terceiro' : selectedOperationalStatus.responsible === 'system' ? 'Sistema' : 'Concluído'}</div>
-              <div className="mt-1 text-[10px] font-semibold text-stone-400">próxima ação</div>
-            </div>
+            <span className="rounded-full bg-slate-100 px-3 py-1 text-[10.5px] font-black uppercase tracking-wide text-slate-600">
+              {ONBOARDING_STATUS_LABELS[selectedProcess.status] ?? selectedProcess.status}
+            </span>
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10.5px] font-black uppercase tracking-wide ${selectedHealthMeta.badgeClass}`}>
+              <span className={`h-2 w-2 rounded-full ${selectedHealthMeta.dotClass}`} />
+              {selectedHealthMeta.label}
+            </span>
+            <span className={`rounded-full px-3 py-1 text-[10.5px] font-black uppercase tracking-wide ${
+              linkActive ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-400'
+            }`}>
+              {linkActive
+                ? formatOnboardingLinkRemaining(selectedProcess, linkClock)
+                : selectedProcess.status === 'cancelled' ? 'Link encerrado' : 'Prazo expirado'}
+            </span>
           </div>
         </div>
 
@@ -4152,232 +4149,63 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
 
             {/* CONTADOR */}
             {activeKind === 'contador' && canViewAccountant && (
-              <div className="mt-4 space-y-4">
-                <div className="flex flex-col items-stretch gap-2 md:flex-row md:gap-0" aria-label="Etapas do envio para a contabilidade">
-                  {[
-                    {
-                      number: 1,
-                      label: 'Formulário admissional',
-                      hint: 'conferir e editar os dados',
-                      state: accountantFormValidated ? 'Concluído' : 'Em andamento',
-                      done: accountantFormValidated,
-                      current: !accountantFormValidated,
-                    },
-                    {
-                      number: 2,
-                      label: 'Documentos do pacote',
-                      hint: 'anexos automáticos e opcionais',
-                      state: accountantDocumentSelectionConfirmed ? 'Concluído' : accountantFormValidated ? 'Em andamento' : 'A seguir',
-                      done: accountantDocumentSelectionConfirmed,
-                      current: accountantFormValidated && !accountantDocumentSelectionConfirmed,
-                    },
-                    {
-                      number: 3,
-                      label: 'Envio e Ficha de Registro',
-                      hint: 'e-mail, acompanhamento e retorno',
-                      state: selectedProcess.accountantWorkflow?.registryDocument?.status === 'approved'
-                        ? 'Concluído'
-                        : accountantDocumentSelectionConfirmed ? 'Em andamento' : 'A seguir',
-                      done: selectedProcess.accountantWorkflow?.registryDocument?.status === 'approved',
-                      current: accountantDocumentSelectionConfirmed
-                        && selectedProcess.accountantWorkflow?.registryDocument?.status !== 'approved',
-                    },
-                  ].map((step, index) => {
-                    const selected = accountantActiveStep === step.number;
-                    return <React.Fragment key={step.number}>
-                      <button
-                        type="button"
-                        onClick={() => toggleAccountantStep(step.number)}
-                        aria-current={selected ? 'step' : undefined}
-                        className={`min-w-0 flex-1 rounded-xl border border-b-[3px] px-3 py-3 text-left transition ${
-                          selected
-                            ? 'border-slate-900 border-b-slate-900 bg-white shadow-xs'
-                            : step.done
-                              ? 'border-emerald-100 border-b-emerald-400 bg-emerald-50/50 hover:bg-emerald-50'
-                              : 'border-stone-200 border-b-stone-200 bg-stone-50/70 hover:bg-white'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2">
-                          <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg font-mono text-[11px] font-bold ${
-                            step.done
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : step.current
-                                ? 'bg-slate-900 text-white'
-                                : 'bg-stone-200 text-stone-500'
-                          }`}>{step.number}</span>
-                          <span className={`min-w-0 truncate text-[12.5px] font-black ${selected ? 'text-slate-950' : 'text-stone-700'}`}>{step.label}</span>
-                        </span>
-                        <span className="mt-1.5 block text-[10.5px] font-semibold leading-snug text-stone-500">{step.hint}</span>
-                        <span className={`mt-1 block text-[9.5px] font-black uppercase tracking-wide ${step.done ? 'text-emerald-600' : step.current ? 'text-slate-900' : 'text-stone-400'}`}>{step.state}</span>
-                      </button>
-                      {index < 2 ? <span className="hidden w-6 shrink-0 items-center justify-center text-stone-300 md:flex"><ChevronRight className="h-4 w-4" /></span> : null}
-                    </React.Fragment>;
-                  })}
-                </div>
-
-                {accountantActiveStep === 1 ? <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-                  <div>
-                    <p className="text-[10px] font-black uppercase tracking-[0.08em] text-stone-500">Formulário admissional</p>
-                    <h4 className="mt-1 text-sm font-black text-slate-900">Dados que vão para o contador</h4>
-                    <p className="mt-1 text-xs font-semibold text-slate-600">Os campos começam bloqueados. Use “Editar” para alterar e confirme em “OK”; o PDF timbrado será atualizado automaticamente em uma única nova versão, preservada para auditoria.</p>
-                  </div>
-                  {canEditAccountantFormFields ? <div className="mt-3 flex justify-end">
-                    {accountantFormEditing ? <button type="button" disabled={!!accountantActionBusy || !!updating || !expectedAdmissionDateDraft || (canManageAccountantProcess && !accountantFormTextValid) || (canManageAccountantProcess && canViewSensitiveData && !accountantSalaryDraftValid)} onClick={() => void saveAccountantFormFields()} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-black text-white disabled:opacity-50">{accountantActionBusy === 'set_monthly_salary' || accountantActionBusy === 'set_form_data' || updating === `${selectedProcess.id}:update_expected_admission_date` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}OK</button> : <button type="button" disabled={!!accountantActionBusy || !!updating} onClick={() => setAccountantFormEditing(true)} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 text-xs font-black text-blue-700 disabled:opacity-50"><Pencil className="h-3.5 w-3.5" />Editar</button>}
-                  </div> : null}
-                  <div className="mt-2 grid gap-2 rounded-xl border border-blue-200 bg-white p-3 sm:grid-cols-2">
-                    {ACCOUNTANT_FORM_TEXT_FIELD_CONFIG.map((field) => <label key={field.key} className={`min-w-0 text-[10px] font-black uppercase tracking-wide text-slate-600 ${field.wide ? 'sm:col-span-2' : ''}`}>{field.label}
-                      {field.wide ? <textarea value={accountantFormTextDraft[field.key]} onChange={event => setAccountantFormTextDraft(previous => ({ ...previous, [field.key]: event.target.value }))} disabled={!accountantFormEditing || !canManageAccountantProcess || !!accountantActionBusy} rows={2} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-bold normal-case text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-700" /> : field.options ? <select value={accountantFormTextDraft[field.key]} onChange={event => setAccountantFormTextDraft(previous => ({ ...previous, [field.key]: event.target.value }))} disabled={!accountantFormEditing || !canManageAccountantProcess || !!accountantActionBusy} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm font-bold normal-case text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-700"><option value="Não informado">Selecione</option>{field.options.map(option => <option key={option} value={option}>{option}</option>)}</select> : <input value={accountantFormTextDraft[field.key]} onChange={event => setAccountantFormTextDraft(previous => ({ ...previous, [field.key]: event.target.value }))} onBlur={() => {
-                        if (field.key === 'employerCnpj') setAccountantFormTextDraft(previous => ({ ...previous, employerCnpj: CnpjValidator.format(previous.employerCnpj) }));
-                        if (field.key === 'employeeCpf') setAccountantFormTextDraft(previous => ({ ...previous, employeeCpf: formatOnboardingCpf(previous.employeeCpf) }));
-                      }} disabled={!accountantFormEditing || !canManageAccountantProcess || !!accountantActionBusy} type="text" className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm font-bold normal-case text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-700" />}
-                    </label>)}
-                    <label className="min-w-0 text-[10px] font-black uppercase tracking-wide text-slate-600">Data de admissão
-                      <input value={expectedAdmissionDateDraft} onChange={event => setExpectedAdmissionDateDraft(event.target.value)} disabled={!accountantFormEditing || !canEditExpectedAdmissionDate || !!accountantActionBusy} type="date" className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm font-bold text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-700" />
-                    </label>
-                    {canViewSensitiveData ? <label className="min-w-0 flex-1 text-[10px] font-black uppercase tracking-wide text-slate-600">Remuneração mensal
-                      <input value={accountantSalaryDraft} onChange={event => setAccountantSalaryDraft(event.target.value)} onBlur={() => { if (accountantSalaryDraftValue !== null) setAccountantSalaryDraft(formatBrlCurrency(accountantSalaryDraftValue)); }} disabled={!accountantFormEditing || !canManageAccountantProcess || !!accountantActionBusy} type="text" inputMode="decimal" placeholder="R$ 0,00" className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm font-bold text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-700" />
-                    </label> : null}
-                  </div>
-                  {!canViewSensitiveData && !accountantSalaryReady ? <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-800">A remuneração precisa ser preenchida por alguém com acesso a dados sensíveis.</p> : null}
-                  {!maritalStatusIsInformed(accountantFormTextDraft.maritalStatus) ? <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-900">O formulário inicial não coletou o estado civil desta candidata. Clique em “Editar”, confirme o estado civil e pressione “OK” antes de gerar o formulário.</p> : null}
-                  {accountantFormRequiresRegeneration ? <p className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-amber-900">A versão anterior ficou desatualizada após alteração dos dados. Gere uma nova versão para validar e enviar.</p> : null}
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {canManageAccountantProcess ? <button type="button" disabled={!!accountantActionBusy || !accountantPrerequisitesReady || !accountantFormTextValid} onClick={() => void generateAccountantForm(selectedProcess)} className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-700 px-3 text-xs font-black text-white disabled:opacity-50">{accountantActionBusy === 'generate_form' ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <FileText className="h-3.5 w-3.5"/>}Gerar/atualizar formulário</button> : null}
-                    {selectedProcess.accountantWorkflow?.latestFormId ? <button type="button" disabled={accountantFormRequiresRegeneration} title={accountantFormRequiresRegeneration ? 'Gere/atualize o formulário para visualizar a versão atual.' : undefined} onClick={() => void openAccountantAsset('form')} className="inline-flex h-9 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 text-xs font-black text-blue-700 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"><Eye className="h-3.5 w-3.5"/>Visualizar</button> : null}
-                    {selectedProcess.accountantWorkflow?.latestFormId && !accountantFormRequiresRegeneration && !accountantFormValidated && canManageAccountantProcess ? <button type="button" disabled={!!accountantActionBusy || !accountantSalaryReady} onClick={() => void accountantAction('validate_form')} className="inline-flex h-9 items-center gap-2 rounded-lg bg-emerald-600 px-3 text-xs font-black text-white disabled:opacity-50"><CheckCircle2 className="h-3.5 w-3.5"/>{accountantActionBusy === 'validate_form' ? 'Validando...' : 'Validar e avançar para documentos'}</button> : null}
-                    {accountantFormValidated ? <span className="inline-flex h-9 items-center gap-2 rounded-lg bg-emerald-100 px-3 text-xs font-black text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5"/>Versão validada</span> : null}
-                  </div>
-                </div> : null}
-
-                  {accountantActiveStep === 2 ? <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-                    <p className="text-[10px] font-black uppercase tracking-[0.08em] text-stone-500">Pacote admissional</p>
-                    <h4 className="mt-1 text-sm font-black text-slate-900">O que vai no e-mail do contador</h4>
-                    <p className="mt-1 text-xs font-semibold text-slate-600">O formulário, o ASO, a identificação da candidata e os documentos dos filhos são anexos automáticos. O RH seleciona abaixo somente os demais documentos; itens ainda não aprovados ficam visíveis, mas bloqueados.</p>
-                    {!accountantFormValidated ? <p className="mt-3 flex items-center gap-2 rounded-xl border border-slate-200 bg-white/80 p-3 text-xs font-bold text-slate-600"><LockKeyhole className="h-4 w-4 shrink-0"/>Gere e valide o formulário na etapa 1 para liberar a confirmação dos documentos.</p> : null}
-                    <section className="mt-4 rounded-2xl border border-emerald-200 bg-white/80 p-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <h5 className="text-xs font-black text-emerald-900">Anexos obrigatórios</h5>
-                          <p className="mt-0.5 text-[11px] font-semibold text-emerald-800">Já estão incluídos automaticamente e não precisam ser selecionados.</p>
-                        </div>
-                        <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[9px] font-black uppercase text-emerald-700">Inclusão automática</span>
-                      </div>
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                        {[
-                          { label: 'Formulário de admissão para a contabilidade', onOpen: accountantFormRequiresRegeneration ? null : () => openAccountantAsset('form') },
-                          { label: 'ASO admissional finalizado', onOpen: canViewAso ? () => openAsoAsset('aso') : null },
-                        ].map(item => <div key={item.label} className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
-                          <CheckCircle2 className="h-4 w-4 shrink-0"/>
-                          <span className="min-w-0 flex-1">{item.label}</span>
-                          {item.onOpen ? <button type="button" onClick={() => void item.onOpen?.()} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-1.5 text-[10px] font-black text-emerald-800 hover:bg-emerald-100">
-                            <Eye className="h-3.5 w-3.5" /> Visualizar
-                          </button> : null}
-                        </div>)}
-                        {accountantAutomaticDocuments.map(document => <div key={document.id} className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
-                          <CheckCircle2 className="h-4 w-4 shrink-0"/>
-                          <span className="min-w-0 flex-1">{document.label}</span>
-                          <a href={document.fileUrl!} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-1.5 text-[10px] font-black text-emerald-800 hover:bg-emerald-100" aria-label={`Visualizar ${document.label}`}>
-                            <Eye className="h-3.5 w-3.5" /> Visualizar
-                          </a>
-                        </div>)}
-                      </div>
-                    </section>
-                    <section className="mt-3 rounded-2xl border border-cyan-200 bg-white/80 p-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <h5 className="text-xs font-black text-cyan-950">Documentos opcionais</h5>
-                          <p className="mt-0.5 text-[11px] font-semibold text-cyan-900">Marque somente os documentos adicionais que deseja enviar ao contador.</p>
-                        </div>
-                        <span className="rounded-full bg-cyan-100 px-2.5 py-1 text-[9px] font-black uppercase text-cyan-800">Seleção do RH</span>
-                      </div>
-                    {accountantOptionalDocuments.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      {accountantOptionalDocuments.map(document => {
-                        const checked = accountantSelectedDocumentIds.includes(document.id);
-                        const approved = document.status === 'approved';
-                        return <div key={document.id} className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 transition ${checked ? 'border-cyan-400 bg-white text-slate-900' : 'border-slate-200 bg-white/70 text-slate-600'}`}>
-                          <label className={`flex min-w-0 flex-1 items-start gap-2 ${approved ? 'cursor-pointer' : 'cursor-not-allowed opacity-65'}`}>
-                            <input type="checkbox" checked={checked && approved} disabled={!accountantFormValidated || !canManageAccountantProcess || !!accountantActionBusy || !approved} onChange={event => setAccountantSelectedDocumentIds(current => event.target.checked ? [...new Set([...current, document.id])] : current.filter(id => id !== document.id))} className="mt-0.5 h-4 w-4 shrink-0 accent-cyan-700" />
-                            <span className="min-w-0"><span className="block text-xs font-black">{document.label}</span><span className={`mt-0.5 block text-[10px] font-bold ${approved ? 'text-emerald-700' : 'text-amber-700'}`}>{approved ? 'Aprovado · arquivo auditável disponível' : 'Aguardando aprovação do RH'}</span></span>
-                          </label>
-                          <a href={document.fileUrl!} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-cyan-200 bg-white px-2 py-1.5 text-[10px] font-black text-cyan-800 hover:bg-cyan-50" aria-label={`Visualizar ${document.label}`}>
-                            <Eye className="h-3.5 w-3.5" /> Visualizar
-                          </a>
-                        </div>;
-                      })}
-                    </div> : <p className="mt-3 rounded-xl border border-dashed border-slate-300 bg-white/70 p-3 text-xs font-semibold text-slate-500">Nenhum outro documento opcional com arquivo está disponível.</p>}
-                    <p className="mt-2 text-[11px] font-bold text-cyan-900">Selecionados pelo RH: {accountantSelectedDocumentIds.length} de {accountantSelectableDocuments.length} documentos opcionais.</p>
-                    {canManageAccountantProcess ? <button type="button" disabled={!!accountantActionBusy || !accountantFormValidated} onClick={() => void accountantAction('confirm_documents', { selectedDocumentIds: accountantSelectedDocumentIds })} className="mt-3 inline-flex h-9 items-center gap-2 rounded-lg bg-cyan-700 px-3 text-xs font-black text-white disabled:cursor-not-allowed disabled:opacity-50">{accountantActionBusy === 'confirm_documents' ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <CheckCircle2 className="h-3.5 w-3.5"/>}{accountantDocumentSelectionConfirmed ? 'Documentos confirmados' : 'Confirmar documentos e avançar'}</button> : null}
-                    </section>
-                  </div> : null}
-
-                  {accountantActiveStep === 3 ? <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-                    <div>
-                      <p className="text-[10px] font-black uppercase tracking-[0.08em] text-stone-500">Envio ao contador</p>
-                      <h4 className="mt-1 text-sm font-black text-slate-900">E-mail com o pacote admissional</h4>
-                    </div>
-                    <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                      <section className="rounded-2xl border border-stone-200 bg-stone-50/50 p-4">
-                        <p className="text-xs font-semibold leading-relaxed text-slate-600">O e-mail levará {2 + accountantAutomaticDocuments.length} anexos automáticos e somente os documentos opcionais marcados. Depois do envio, o retorno fica registrado ao lado.</p>
-                        {!accountantDocumentSelectionConfirmed ? <p className="mt-3 flex items-center gap-2 rounded-xl border border-slate-200 bg-white/80 p-3 text-xs font-bold text-slate-600"><LockKeyhole className="h-4 w-4 shrink-0"/>Confirme os documentos na etapa 2 para liberar o envio ao contador.</p> : null}
-                        <label className="mt-3 block text-[9.5px] font-black uppercase tracking-wide text-stone-500">
-                          Destinatário
-                          <span className="mt-1 flex flex-col gap-2 normal-case sm:flex-row">
-                            <input value={accountantEmail} onChange={event => setAccountantEmail(event.target.value)} disabled={!accountantDocumentSelectionConfirmed || !!accountantActionBusy} type="email" placeholder="E-mail do contador" className="h-9 min-w-0 flex-1 rounded-lg border border-stone-200 bg-white px-3 text-xs font-semibold text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100" />
-                            {canManageAccountantProcess ? <button type="button" disabled={!!accountantActionBusy || !accountantEmail || !accountantDocumentSelectionConfirmed} onClick={() => void accountantAction('send_email', { accountantEmail, selectedDocumentIds: accountantSelectedDocumentIds })} className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-violet-700 px-3 text-xs font-black text-white disabled:cursor-not-allowed disabled:opacity-50"><Send className="h-3.5 w-3.5"/>{accountantActionBusy === 'send_email' ? 'Enviando...' : selectedProcess.accountantWorkflow?.email?.sentAt ? 'Reenviar pacote' : 'Enviar ao contador'}</button> : null}
-                          </span>
-                        </label>
-                        {selectedProcess.accountantWorkflow?.suggestedRecipientEmail ? <p className="mt-2 text-[11px] font-semibold text-violet-700">Contato sugerido pelo cadastro: {selectedProcess.accountantWorkflow.suggestedRecipientDepartment ?? 'Setor'} · {selectedProcess.accountantWorkflow.suggestedRecipientCompanyName ?? 'Empresa'}.</p> : null}
-                        {selectedProcess.accountantWorkflow?.email?.sentAt ? <p className="mt-2 text-[11px] font-bold text-slate-600">E-mail: {selectedProcess.accountantWorkflow.email.status ?? 'accepted'}{selectedProcess.accountantWorkflow.email.deliveredAt ? ' · entregue' : ''}{selectedProcess.accountantWorkflow.email.openedAt ? ' · aberto' : ''}{selectedProcess.accountantWorkflow.email.clickedAt ? ' · link acessado' : ''}.</p> : null}
-                        {selectedProcess.accountantWorkflow?.package?.attachmentCount ? <p className="mt-1 text-[11px] font-semibold text-slate-500">Último pacote: {selectedProcess.accountantWorkflow.package.attachmentCount} anexos, com {selectedProcess.accountantWorkflow.package.selectedDocumentIds?.length ?? 0} selecionados pelo RH.</p> : null}
-                      </section>
-
-                      <section className="rounded-2xl border border-stone-200 bg-white p-4">
-                        <p className="text-[10px] font-black uppercase tracking-[0.08em] text-stone-500">Acompanhamento</p>
-                        <AsoEmailTrackingMilestones
-                          communication={{
-                            emailStatus: selectedProcess.accountantWorkflow?.email?.status,
-                            sentAt: selectedProcess.accountantWorkflow?.email?.sentAt,
-                            deliveredAt: selectedProcess.accountantWorkflow?.email?.deliveredAt,
-                            openedAt: selectedProcess.accountantWorkflow?.email?.openedAt,
-                            clickedAt: selectedProcess.accountantWorkflow?.email?.clickedAt,
-                            repliedAt: selectedProcess.accountantWorkflow?.registryDocument?.uploadedAt,
-                          }}
-                          includeReply
-                          replyLabel="Ficha anexada"
-                        />
-                        {selectedProcess.accountantWorkflow?.registryDocument?.storagePath ? <div className="mt-3 rounded-xl border border-pink-200 bg-pink-50/60 p-3">
-                          <p className="text-[10px] font-black uppercase tracking-wide text-pink-700">4 · Ficha de Registro de Empregado</p>
-                          <p className="mt-1 text-sm font-black text-slate-900">{selectedProcess.accountantWorkflow.registryDocument.uploadSource === 'rh' ? 'Ficha anexada pelo RH' : 'Ficha recebida da contabilidade'}</p>
-                          <p className="mt-1 text-xs font-semibold text-slate-600">{selectedProcess.accountantWorkflow.registryDocument.fileName} · situação: {selectedProcess.accountantWorkflow.registryDocument.status}</p>
-                          {selectedProcess.accountantWorkflow.registryDocument.rejectionReason ? <p className="mt-2 rounded-lg bg-rose-100 p-2 text-xs font-bold text-rose-700">Motivo: {selectedProcess.accountantWorkflow.registryDocument.rejectionReason}</p> : null}
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <button type="button" onClick={() => void openAccountantAsset('registry')} className="h-9 rounded-lg border border-pink-200 bg-white px-3 text-xs font-black text-pink-700">Abrir ficha</button>
-                            {canManageAccountantProcess && selectedProcess.accountantWorkflow.registryDocument.status !== 'approved' ? <>
-                              <button type="button" disabled={!!accountantActionBusy} onClick={() => void accountantAction('review_registry', { decision: 'approved' })} className="h-9 rounded-lg bg-emerald-600 px-3 text-xs font-black text-white disabled:opacity-50">Aprovar ficha</button>
-                              <button type="button" disabled={!!accountantActionBusy} onClick={() => { const reason = window.prompt('Motivo da rejeição:'); if (reason) void accountantAction('review_registry', { decision: 'rejected', reason }); }} className="h-9 rounded-lg bg-rose-600 px-3 text-xs font-black text-white disabled:opacity-50">Rejeitar</button>
-                            </> : null}
-                            {canManageAccountantProcess && selectedProcess.accountantWorkflow.registryDocument.status === 'rejected' ? <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-pink-200 bg-white px-3 text-xs font-black text-pink-700 hover:bg-pink-50">
-                              {accountantActionBusy === 'upload_registry' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
-                              {accountantActionBusy === 'upload_registry' ? 'Anexando...' : 'Substituir pelo RH'}
-                              <input type="file" accept="application/pdf,.pdf" disabled={!!accountantActionBusy} className="hidden" onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadAccountantRegistryByRh(file); }} />
-                            </label> : null}
-                          </div>
-                        </div> : accountantDocumentSelectionConfirmed ? <div className="mt-3 rounded-xl border border-dashed border-pink-200 bg-pink-50/40 p-3">
-                          <p className="text-[10px] font-black uppercase tracking-wide text-pink-700">4 · Ficha de Registro de Empregado</p>
-                          <p className="mt-1 text-xs font-semibold leading-relaxed text-pink-800">Aguardando o contador enviar a ficha pelo link exclusivo. Se o RH receber o documento por outro canal, também pode anexá-lo aqui.</p>
-                          {canManageAccountantProcess ? <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <label className={`inline-flex h-9 items-center gap-2 rounded-lg bg-pink-600 px-3 text-xs font-black text-white ${accountantActionBusy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-pink-700'}`}>
-                              {accountantActionBusy === 'upload_registry' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
-                              {accountantActionBusy === 'upload_registry' ? 'Anexando...' : 'Anexar ficha pelo RH'}
-                              <input type="file" accept="application/pdf,.pdf" disabled={!!accountantActionBusy} className="hidden" onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadAccountantRegistryByRh(file); }} />
-                            </label>
-                            <span className="text-[10.5px] font-semibold text-pink-700">PDF de até 15 MB · o anexo conclui esta etapa automaticamente.</span>
-                          </div> : null}
-                        </div> : null}
-                      </section>
-                    </div>
-                  </div> : null}
-              </div>
+              <AccountantStage
+                key={selectedProcess.id}
+                process={selectedProcess}
+                getToken={getToken}
+                canManage={canManageAccountantProcess}
+                canViewAso={canViewAso}
+                canViewDocuments={canViewDocuments}
+                canReturnDocuments={canReviewDocuments && canManageAccountantProcess && canManage}
+                busy={accountantActionBusy ?? (updating ? 'update' : null)}
+                fields={accountantStageFields}
+                editing={accountantFormEditing}
+                setEditing={setAccountantFormEditing}
+                canSaveFields={accountantFieldsSavable}
+                onSaveFields={() => void saveAccountantFormFields()}
+                flags={{
+                  prerequisitesReady: accountantPrerequisitesReady,
+                  formTextValid: accountantFormTextValid,
+                  formValidated: accountantFormValidated,
+                  requiresRegeneration: accountantFormRequiresRegeneration,
+                  selectionConfirmed: accountantDocumentSelectionConfirmed,
+                  selectionCurrent: accountantSelectionCurrent,
+                  sentOutdated: accountantSentVersionOutdated(selectedProcess.accountantWorkflow),
+                  salaryReady: accountantSalaryReady,
+                  maritalStatusInformed: maritalStatusIsInformed(accountantSavedFormText.maritalStatus),
+                }}
+                automaticDocuments={accountantAutomaticDocuments}
+                optionalDocuments={accountantOptionalDocuments}
+                selectedIds={accountantSelectedIds}
+                setSelectedIds={setAccountantSelectedDocumentIds}
+                email={accountantEmail}
+                setEmail={setAccountantEmail}
+                tracking={<AsoEmailTrackingMilestones
+                  communication={{
+                    emailStatus: selectedProcess.accountantWorkflow?.email?.status,
+                    sentAt: selectedProcess.accountantWorkflow?.email?.sentAt,
+                    deliveredAt: selectedProcess.accountantWorkflow?.email?.deliveredAt,
+                    openedAt: selectedProcess.accountantWorkflow?.email?.openedAt,
+                    clickedAt: selectedProcess.accountantWorkflow?.email?.clickedAt,
+                    repliedAt: selectedProcess.accountantWorkflow?.registryDocument?.uploadedAt,
+                  }}
+                  includeReply
+                  replyLabel="Ficha anexada"
+                />}
+                onGenerate={() => void generateAccountantForm(selectedProcess, { openPreview: false })}
+                onValidate={() => void accountantAction('validate_form')}
+                onConfirm={() => void accountantAction('confirm_documents', { selectedDocumentIds: accountantSelectedIds })}
+                onSend={() => void accountantAction('send_email', { accountantEmail, selectedDocumentIds: accountantSelectedIds })}
+                onReview={(decision, reason) => void accountantAction('review_registry', { decision, ...(reason ? { reason } : {}) })}
+                onUploadRegistry={file => void uploadAccountantRegistryByRh(file)}
+                onOpenAsset={asset => void openAccountantAsset(asset)}
+                onReturnDocument={async (documentId, reason, personNote) => {
+                  const result = await patchProcess(selectedProcess.id, { action: 'return_accountant_document', documentId, reason, personNote });
+                  if (!result) return false;
+                  setPhaseId('document_review');
+                  return true;
+                }}
+              />
             )}
 
             {/* VALIDACAO */}

@@ -1,3 +1,4 @@
+import { AppError } from '@/lib/observability';
 import { secureRoute } from '@/lib/security/secure-route.server';
 import { onboardingFieldCorrectionsPending } from "@/lib/hr/onboarding-field-corrections";
 import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
@@ -148,16 +149,21 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   const storagePath = `hr/onboarding/${id}/generated/accountant-forms/${generatedId}.pdf`;
   await getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath).save(buffer, { resumable: false, metadata: { contentType: 'application/pdf', cacheControl: 'private, max-age=0, no-store', metadata: { onboardingId: id, generatedId, hashSha256 } } });
   const generated = { id: generatedId, kind: 'accountant_admission_form', templateVersion: '2.0', mimeType: 'application/pdf', fileName, storagePath, hashSha256, generatedAt: now, generatedBy: access.decoded.uid, generatedByEmail: access.decoded.email ?? null };
-  await Promise.all([
-    processRef.collection('generatedDocuments').doc(generatedId).set(generated),
-    processRef.set({
+  // Se o processo mudou enquanto o PDF era montado (devolução de documento, por exemplo), nada é gravado.
+  await hrDbAdmin.runTransaction(async (tx) => {
+    const current = await tx.get(processRef);
+    if (!current.updateTime || !snapshot.updateTime?.isEqual(current.updateTime)) {
+      throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela e gere o formulário de novo.' });
+    }
+    tx.set(processRef.collection('generatedDocuments').doc(generatedId), generated);
+    tx.set(processRef, {
       stages: applyOnboardingSignatureMode(normalizeOnboardingStages(onboarding.stages), onboarding.generateSignatureDocuments === true),
       currentStage: 'accountant',
       ...(onboarding.currentStage === 'accountant' ? {} : { currentStageStartedAt: now }),
       status: 'accountant_pending',
       accountantWorkflow: { ...previousWorkflow, status: 'form_generated', latestFormId: generatedId, latestFormHashSha256: hashSha256, latestFormGeneratedAt: now, latestFormRequiresRegeneration: false, latestFormStaleReasons: [], latestFormInvalidatedAt: null, formValidation: null, formData: { ...previousFormData, ...reviewedFormData, monthlySalary }, updatedAt: now }, updatedAt: now,
-    }, { merge: true }),
-    processRef.collection('accountantEvents').doc(randomUUID()).set({ type: 'ACCOUNTANT_FORM_GENERATED', at: now, actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, documentId: generatedId, hashSha256 }),
-  ]);
+    }, { merge: true });
+    tx.set(processRef.collection('accountantEvents').doc(randomUUID()), { type: 'ACCOUNTANT_FORM_GENERATED', at: now, actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, documentId: generatedId, hashSha256 });
+  });
   return new NextResponse(new Uint8Array(buffer), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${fileName}"`, 'Cache-Control': 'private, no-store', 'X-Generated-Document-Id': generatedId, 'X-Content-SHA256': hashSha256 } });
 });

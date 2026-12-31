@@ -1414,6 +1414,8 @@ export type OnboardingDocumentTemplate = {
 };
 
 export type OnboardingDocument = OnboardingDocumentTemplate & {
+  /** Devolvido na etapa do contador: segura o processo até ser aprovado. */
+  accountantReturnedAt?: string | null;
   status: 'pending' | 'received' | 'ai_approved' | 'review_required' | 'approved' | 'rejected';
   fileUrl?: string | null;
   filePath?: string | null;

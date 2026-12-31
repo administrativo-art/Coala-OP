@@ -8,6 +8,7 @@ const SAME_VERSION_ACTIONS = new Set([
   "confirm_document_field",
   "correct_document_field",
   "allow_document_resubmission",
+  "return_accountant_document",
   "allow_identity_correction",
   "extend_public_link",
   "resend_public_link",

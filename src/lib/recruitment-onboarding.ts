@@ -72,7 +72,7 @@ export const DEFAULT_ONBOARDING_DOCUMENTS: OnboardingDocumentTemplate[] = [
     id: 'address_proof',
     label: 'Comprovante de residência completo',
     documentTypeCode: 'ADDRESS_PROOF',
-    description: 'Envie o comprovante completo, com endereço, cidade, UF e CEP visíveis.',
+    description: 'Envie o comprovante completo, com endereço, cidade, UF e CEP visíveis. Conta já vencida é aceita, desde que seja dos últimos 6 meses.',
     required: true,
     order: 4,
   },

@@ -228,7 +228,7 @@ function Conference(props: Props & {
 
       {error ? <ErrorLine msg={error} /> : null}
 
-      <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      <div className="grid items-start gap-3 min-[1180px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         {submitted ? (
           personDocuments.length ? (
             <OnboardingDocumentWorkbench
