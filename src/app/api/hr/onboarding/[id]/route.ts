@@ -1595,21 +1595,15 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
         at: now,
       });
     }
-    if (action === 'return_accountant_document') {
-      tx.create(ref.collection('accountantEvents').doc(), {
-        type: 'ACCOUNTANT_DOCUMENT_RETURNED',
-        documentId: asString(body.documentId),
-        reason: asString(body.reason),
-        actorId: access.decoded.uid,
-        at: now,
-      });
-    }
     if (action === 'allow_document_resubmission' || action === 'return_accountant_document') {
       tx.create(ref.collection('audit').doc(), {
         action: 'DOCUMENT_RESUBMISSION_AUTHORIZED',
         actorId: access.decoded.uid,
         documentIds: update.documentResubmissionIds,
         expiresAt: update.publicTokenExpiresAt,
+        ...(action === 'return_accountant_document'
+          ? { source: 'accountant_stage', documentId: asString(body.documentId), reason: asString(body.reason) }
+          : {}),
         at: now,
       });
     }

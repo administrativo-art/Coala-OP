@@ -480,13 +480,20 @@ export function AccountantStage(props: Props) {
     </div>
   );
 
+  // A devolução fica marcada no próprio documento; entra na lista junto com os eventos da etapa.
+  const history: { id: string; type?: string; at?: string; detail?: string }[] | null = events && [
+    ...events,
+    ...(process.documents ?? []).filter(document => document.accountantReturnedAt)
+      .map(document => ({ id: `return_${document.id}`, type: "ACCOUNTANT_DOCUMENT_RETURNED", at: document.accountantReturnedAt ?? undefined, detail: document.label })),
+  ].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+
   const historyTab = (
     <div className={CARD}>
       <p className={KICKER}>Acontecimentos</p>
-      {eventsError ? <p role="alert" className={`${NOTE.bad} mt-2`}>{eventsError}</p> : events === null ? <p className="mt-2 text-xs font-bold text-stone-500">Carregando...</p> : !events.length ? <p className="mt-2 text-xs font-bold text-stone-500">Nada registrado ainda.</p> : (
+      {eventsError ? <p role="alert" className={`${NOTE.bad} mt-2`}>{eventsError}</p> : history === null ? <p className="mt-2 text-xs font-bold text-stone-500">Carregando...</p> : !history.length ? <p className="mt-2 text-xs font-bold text-stone-500">Nada registrado ainda.</p> : (
         <ul className="mt-2 divide-y divide-slate-100">
-          {events.map(event => (
-            <li key={event.id} className="flex gap-4 py-2 text-[13px]"><span className="w-32 shrink-0 text-xs font-semibold text-slate-500">{dateTime(event.at)}</span><span className="font-semibold text-slate-800">{EVENT_LABELS[event.type ?? ""] ?? "Registro na etapa do contador"}</span></li>
+          {history.map(event => (
+            <li key={event.id} className="flex gap-4 py-2 text-[13px]"><span className="w-32 shrink-0 text-xs font-semibold text-slate-500">{dateTime(event.at)}</span><span className="font-semibold text-slate-800">{EVENT_LABELS[event.type ?? ""] ?? "Registro na etapa do contador"}{event.detail ? `: ${event.detail}` : ""}</span></li>
           ))}
         </ul>
       )}
