@@ -2,9 +2,14 @@ import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 
 export class AccountantPackageFileError extends Error {
+  /** Texto próprio, sem nada da biblioteca de origem: pode ir para a tela. */
+  readonly safeMessage: string;
+
   constructor(readonly label: string) {
-    super(`Não foi possível incluir "${label}" no PDF. Abra o arquivo separado.`);
+    const safeMessage = `Não foi possível incluir "${label}" no PDF. Abra o arquivo separado.`;
+    super(safeMessage);
     this.name = 'AccountantPackageFileError';
+    this.safeMessage = safeMessage;
   }
 }
 

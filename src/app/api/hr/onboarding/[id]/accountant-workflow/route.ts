@@ -126,15 +126,15 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
   if (asset === 'package') {
     // O pacote leva o ASO junto: quem não pode abrir o ASO não monta o PDF.
     if (!hasFormalizationPermission(access.permissions, 'aso.view', access.isDefaultAdmin)) {
-      return NextResponse.json({ error: 'Sem permissão para abrir o ASO, que faz parte do pacote.' }, { status: 403 });
+      throw new AppError({ code: 'ACCOUNTANT_PACKAGE_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para abrir o ASO, que faz parte do pacote.', httpStatus: 403 });
     }
     if (!hasFormalizationPermission(access.permissions, 'documents.view', access.isDefaultAdmin)) {
-      return NextResponse.json({ error: 'Sem permissão para abrir os documentos, que fazem parte do pacote.' }, { status: 403 });
+      throw new AppError({ code: 'ACCOUNTANT_PACKAGE_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para abrir os documentos, que fazem parte do pacote.', httpStatus: 403 });
     }
     const form = await latestForm(id, workflow);
     const aso = record(record(process.asoWorkflow).asoDocument);
-    if (!form || workflow.latestFormRequiresRegeneration === true) return NextResponse.json({ error: 'Gere o formulário atualizado antes de montar o PDF.' }, { status: 409 });
-    if (!text(aso.storagePath, 1500) || text(aso.status) !== 'approved') return NextResponse.json({ error: 'O ASO ainda não foi aprovado.' }, { status: 409 });
+    if (!form || workflow.latestFormRequiresRegeneration === true) throw new AppError({ code: 'ACCOUNTANT_PACKAGE_NOT_READY', kind: 'CONFLICT', safeMessage: 'Gere o formulário atualizado antes de montar o PDF.', httpStatus: 409 });
+    if (!text(aso.storagePath, 1500) || text(aso.status) !== 'approved') throw new AppError({ code: 'ACCOUNTANT_PACKAGE_NOT_READY', kind: 'CONFLICT', safeMessage: 'O ASO ainda não foi aprovado.', httpStatus: 409 });
     const documents = Array.isArray(process.documents) ? process.documents as OnboardingDocument[] : [];
     const selectedDocumentIds = (request.nextUrl.searchParams.get('ids') ?? '').split(',').map((value) => text(value, 180)).filter(Boolean).slice(0, 120);
     const candidateDocuments = candidateDocumentsForAccountant(documents, selectedDocumentIds, process.publicFormAnswers);
@@ -145,12 +145,12 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
       const [bytes] = await bucket.file(source.storagePath).download();
       return { label: source.label, mimeType: source.mimeType, bytes };
     }));
-    if (files.reduce((total, file) => total + file.bytes.length, 0) > MAX_EMAIL_ATTACHMENTS_BYTES) return NextResponse.json({ error: 'Os arquivos ultrapassam 35 MB. Abra um por vez.' }, { status: 413 });
+    if (files.reduce((total, file) => total + file.bytes.length, 0) > MAX_EMAIL_ATTACHMENTS_BYTES) throw new AppError({ code: 'ACCOUNTANT_PACKAGE_TOO_LARGE', kind: 'VALIDATION', safeMessage: 'Os arquivos ultrapassam 35 MB. Abra um por vez.', httpStatus: 413 });
     try {
       const merged = await buildAccountantPackagePdf(files);
       return new NextResponse(new Uint8Array(merged), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="pacote-admissional.pdf"`, 'Cache-Control': 'private, no-store' } });
     } catch (error) {
-      if (error instanceof AccountantPackageFileError) return NextResponse.json({ error: error.message }, { status: 422 });
+      if (error instanceof AccountantPackageFileError) throw new AppError({ code: 'ACCOUNTANT_PACKAGE_FILE_INVALID', kind: 'VALIDATION', safeMessage: error.safeMessage, httpStatus: 422 });
       throw error;
     }
   }
