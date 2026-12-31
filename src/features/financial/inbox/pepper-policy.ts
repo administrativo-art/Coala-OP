@@ -18,6 +18,11 @@ const id = z.string().regex(/^[a-zA-Z0-9_-]{1,150}$/);
 const cnpj = z.string().regex(/^\d{14}$/).refine(value => CnpjValidator.validate(value).valid);
 const ruleSchema = z.object({
   id,
+  inboxApproval: z.object({
+    messageId: id,
+    provisionId: id,
+    documentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  }).strict().optional(),
   unitId: id,
   supplierEntityId: id,
   senderDomain: z.string().toLowerCase().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/),
@@ -58,20 +63,29 @@ const ruleSchema = z.object({
   approvedBy: id,
 }).strict().refine(rule => rule.validFrom <= rule.validUntil
   && (rule.customerAccount !== null || Boolean(rule.amountReview?.identityAnchor))
+  && (!rule.inboxApproval || Boolean(rule.amountReview) && !rule.amountReview?.fixedChangeEvidence
+    && rule.operations.length === 1 && rule.operations[0] === "reconcile_forecast")
   && (!rule.amountReview || (!rule.allocationReviewCenterIds && rule.operations.includes("reconcile_forecast")
     && (rule.customerAccount !== null || rule.operations.length === 1)
-    && rule.amountReview.fixedAccountPlanId === rule.accountPlanId
-    && rule.amountReview.variableAccountPlanId !== rule.accountPlanId))
+    && rule.amountReview.variableAccountPlanId !== rule.amountReview.fixedAccountPlanId))
   && (!rule.allocationReviewCenterIds || (rule.apportionments.length === 0
     && rule.operations.length === 1 && rule.operations[0] === "create_expense"
     && new Set(rule.allocationReviewCenterIds).size === rule.allocationReviewCenterIds.length)));
 
 export const pepperRulesSchema = z.array(ruleSchema).max(30).refine(rules =>
   new Set(rules.map(rule => rule.id)).size === rules.length
-  && new Set(rules.map(rule => [rule.senderDomain, rule.supplierCnpj, rule.customerAccount].join(":"))).size === rules.length);
+  && new Set(rules.map(rule => rule.inboxApproval ? `inbox:${rule.inboxApproval.messageId}`
+    : [rule.senderDomain, rule.supplierCnpj, rule.customerAccount].join(":"))).size === rules.length);
 
 export type PepperRule = z.infer<typeof ruleSchema>;
 export const pepperRuleFingerprint = (rule: PepperRule) => createHash("sha256").update(JSON.stringify(rule)).digest("hex");
+
+export function canExecutePepperRule(globalEnabled: boolean, rule: PepperRule, inboxMessageId: string,
+  today = financialDateKey(new Date())) {
+  return rule.inboxApproval
+    ? rule.inboxApproval.messageId === inboxMessageId && Boolean(today && today >= rule.validFrom && today <= rule.validUntil)
+    : globalEnabled;
+}
 
 export type PepperLinkedCheckpoint = {
   ruleFingerprint: string;
@@ -185,7 +199,13 @@ export function pepperCase(message: FinancialInboxMessage, today: string, rules:
   if (classification.documentType === "utility_bill" && provisionedAmountCents === undefined) return null;
   if (!provenArchive && (provisionedAmountCents === undefined || !pepperAmountDocument(message)?.needsTextVerification)) return null;
 
-  const matchingRules = hasVerifiedInboxSender(message) ? rules.filter(item => item.senderDomain === message.senderDomain
+  const scoped = rules.find(item => item.inboxApproval && canExecutePepperRule(false, item, message.id, today));
+  const scope = scoped?.inboxApproval;
+  if (scope && (provisionedAmountCents === undefined
+    || (!checkpoint && targetId !== scope.provisionId)
+    || pepperAmountDocument(message)?.sha256 !== scope.documentSha256)) return null;
+  const applicableRules = scoped ? [scoped] : rules.filter(item => !item.inboxApproval);
+  const matchingRules = hasVerifiedInboxSender(message) ? applicableRules.filter(item => item.senderDomain === message.senderDomain
     && (!message.unitId || message.unitId === item.unitId)
     && item.supplierCnpj === supplierCnpj && (item.customerAccount ?? "") === customerAccount
     && today >= item.validFrom && today <= item.validUntil && amountCents <= item.maxAmountCents
@@ -211,8 +231,10 @@ export function pepperExpenseMatches(
       && Math.round(Number(row.percentage) * 100) === expected.percentageBasisPoints));
   const installments = Array.isArray(expense.installments) ? expense.installments as Record<string, unknown>[] : [];
   const installment = installments.length === 1 ? installments[0] : null;
+  const accountPlanId = state === "pending" && candidate.provisionedAmountCents !== undefined && rule.amountReview
+    ? rule.amountReview.fixedAccountPlanId : rule.accountPlanId;
   return expense.unitId === rule.unitId && expense.supplierId === rule.supplierEntityId
-    && expense.accountPlan === rule.accountPlanId && (expense.referenceResultCenterId ?? expense.resultCenterId) === rule.referenceResultCenterId
+    && expense.accountPlan === accountPlanId && (expense.referenceResultCenterId ?? expense.resultCenterId) === rule.referenceResultCenterId
     && allocationMatches && expense.status === state && competence === candidate.competence
     && dueDate === candidate.dueDate && Math.round(Number(expense.totalValue) * 100) === candidate.amountCents
     && Boolean(installment && installment.number === (candidate.installmentNumber ?? 1)

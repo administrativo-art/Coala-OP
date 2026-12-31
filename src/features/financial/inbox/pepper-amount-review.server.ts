@@ -92,7 +92,7 @@ export async function readPepperAmountForecasts(transaction: FirebaseFirestore.T
   if (current.cents !== candidate.provisionedAmountCents || current.dueDate !== candidate.dueDate) throw invalid();
   const currentObligation = await readForecastObligation(transaction, workspaceId, current);
   if (!currentObligation) throw invalid();
-  const openFuture = documents.docs.flatMap(doc => {
+  const openFuture = rule.inboxApproval ? [] : documents.docs.flatMap(doc => {
     const expense = doc.data();
     const competence = expense.provisionCompetence;
     if (typeof competence !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(competence)
@@ -145,6 +145,7 @@ export function validPepperAmountAnswer(preview: PepperAmountReview, answer: Pep
     || Math.abs(answer.fixedCents - preview.current.fixedCents) > rule.amountReview.maxDifferenceCents
     || Math.abs(answer.variableCents - preview.current.variableCents) > rule.amountReview.maxDifferenceCents) return false;
   if (!answer.futureFrom) return true;
+  if (rule.inboxApproval) return false;
   const future = preview.future.filter(entry => entry.competence >= answer.futureFrom!);
   return Boolean(answer.futureEvidence) && answer.fixedCents !== preview.current.fixedCents && future[0]?.competence === answer.futureFrom
     && future.every(entry => entry.fixedCents === preview.current.fixedCents
