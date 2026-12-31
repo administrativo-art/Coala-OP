@@ -3,7 +3,7 @@ import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { canAccessUnit, resolveUnitAccess } from "@/lib/unit-access";
 import { AppError } from "@/lib/observability/app-error";
-import { pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperRuleFingerprint, pepperRulesSchema, type PepperCase } from "./pepper-policy";
+import { canExecutePepperRule, pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperRuleFingerprint, pepperRulesSchema, type PepperCase } from "./pepper-policy";
 import type { PepperMobileAnswer, PepperReviewAnswer } from "./pepper-review-contract";
 import { itemizedPepperFixedAmountMatches, readPepperAmountForecasts, samePepperAmountPreview,
   validPepperAmountAnswer, type PepperAmountReview } from "./pepper-amount-review.server";
@@ -61,14 +61,15 @@ export async function readPepperAmountDocument(actor: ServerUserContext, id: str
   const [stored, source, settings] = await financialDbAdmin.getAll(ref,
     financialDbAdmin.collection("financialInboxMessages").doc(id), ref.parent.parent!);
   const review = reviewValue(stored);
+  const rules = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
+  const rule = rules.find(item => pepperRuleFingerprint(item) === review?.ruleFingerprint);
   if (!review?.amount || review.pendingField !== "amount" || review.status !== "open" || review.version !== version
     || review.workspaceId !== actor.workspace_id || source.get("workspaceId") !== actor.workspace_id
     || source.get("unitId") && source.get("unitId") !== review.unitId
     || review.messageUpdatedAt !== source.get("updatedAt") || source.get("paymentRequestId")
-    || settings.get("pepperExecutionEnabled") !== true || !canRespondPepper(actor) || actor.viewAs
-    || !canAccessUnit(actor.userDoc, review.unitId, { isDefaultAdmin: actor.isDefaultAdmin })
-    || !pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []).some(rule =>
-      pepperRuleFingerprint(rule) === review.ruleFingerprint)) return null;
+    || !rule || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, rule, id)
+    || !canRespondPepper(actor) || actor.viewAs
+    || !canAccessUnit(actor.userDoc, review.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) return null;
   const expense = await financialDbAdmin.collection("expenses").doc(review.amount.current.id).get();
   if (expense.get("workspaceId") !== actor.workspace_id || expense.get("unitId") !== review.unitId
     || expense.get("status") !== "provisioned" || !expense.updateTime
@@ -82,7 +83,7 @@ async function verifiedReviewPdf(file: { storagePath: string; sha256: string }) 
   return contents && contents.length <= 10 * 1024 * 1024 && contents.subarray(0, 5).toString("ascii") === "%PDF-" ? contents : null;
 }
 
-async function verifiedAmountDocument(message: FinancialInboxMessage, checkBytes: boolean) {
+export async function verifiedAmountDocument(message: FinancialInboxMessage, checkBytes: boolean) {
   const file = pepperAmountDocument(message);
   if (!file) return null;
   if (!checkBytes && !file.needsTextVerification) return file;
@@ -149,7 +150,7 @@ export async function openPepperAmountReview(message: FinancialInboxMessage, can
       financialDbAdmin.collection("financialInboxMessages").doc(message.id), ref.parent.parent!);
     const rules = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     const latest = source.exists ? pepperCase({ ...source.data(), id: source.id } as FinancialInboxMessage, today, rules) : null;
-    if (settings.get("pepperExecutionEnabled") !== true || source.get("workspaceId") !== message.workspaceId
+    if (!canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, rule, message.id) || source.get("workspaceId") !== message.workspaceId
       || settings.get("workspaceId") && settings.get("workspaceId") !== message.workspaceId
       || source.get("updatedAt") !== message.updatedAt || !latest?.rule || latest.targetId !== candidate.targetId
       || latest.provisionedAmountCents !== candidate.provisionedAmountCents
@@ -178,21 +179,33 @@ export async function listPepperReviews(actor: ServerUserContext, supportsAmount
   const { allUnits, unitIds } = resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin });
   const collection = reviewCollection(actor.workspace_id);
   const settings = await collection.parent!.get();
-  if (settings.get("pepperExecutionEnabled") !== true) return [];
+  const globalEnabled = settings.get("pepperExecutionEnabled") === true;
   const rules = new Map(pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? [])
+    .filter(rule => globalEnabled || rule.inboxApproval)
     .map(rule => [pepperRuleFingerprint(rule), rule]));
+  if (!rules.size) return [];
+  const individual = [...rules.values()].flatMap(rule => {
+    const id = rule.inboxApproval?.messageId;
+    return supportsAmount && id && canExecutePepperRule(false, rule, id)
+      && (allUnits || unitIds.includes(rule.unitId)) ? [collection.doc(id)] : [];
+  });
   const open = collection.where("status", "==", "open");
   const byStatus = supportsAmount ? open : open.where("pendingField", "==", "allocation");
   const queries = allUnits ? [byStatus.limit(50)] : Array.from({ length: Math.ceil(unitIds.length / 10) }, (_, index) =>
     byStatus.where("unitId", "in", unitIds.slice(index * 10, index * 10 + 10)).limit(20));
-  const snapshots = await Promise.all(queries.slice(0, 5).map(query => query.get()));
-  const scoped = snapshots.flatMap(snapshot => snapshot.docs.flatMap(doc => {
+  const [specific, snapshots] = await Promise.all([
+    individual.length ? financialDbAdmin.getAll(...individual) : [],
+    globalEnabled ? Promise.all(queries.slice(0, 5).map(query => query.get())) : [],
+  ]);
+  const general = snapshots.flatMap(snapshot => snapshot.docs.filter(doc => !specific.some(item => item.id === doc.id)));
+  const scoped = [...specific, ...general].flatMap(doc => {
     const review = reviewValue(doc);
-    if (!review || review.workspaceId !== actor.workspace_id || !rules.has(review.ruleFingerprint)
+    const rule = rules.get(review?.ruleFingerprint ?? "");
+    if (!review || review.status !== "open" || review.workspaceId !== actor.workspace_id || !rule || !canExecutePepperRule(globalEnabled, rule, doc.id)
       || review.pendingField === "amount" && (!supportsAmount || !review.amount)
       || !canAccessUnit(actor.userDoc, review.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) return [];
     return [review];
-  }));
+  });
   const messages = await Promise.all(Array.from({ length: Math.ceil(scoped.length / 50) }, (_, index) =>
     financialDbAdmin.getAll(...scoped.slice(index * 50, index * 50 + 50).map(review =>
       financialDbAdmin.collection("financialInboxMessages").doc(review.id)),
@@ -231,7 +244,7 @@ export async function answerPepperReview(actor: ServerUserContext, id: string, a
     }
     const rules = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     const activeRule = rules.find(rule => rule.id === review.ruleId && rule.unitId === review.unitId);
-    if (settings.get("pepperExecutionEnabled") !== true || review.status !== "open" || !activeRule
+    if (review.status !== "open" || !activeRule || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, activeRule, id)
       || review.ruleFingerprint !== pepperRuleFingerprint(activeRule)
       || review.version !== answer.version || review.messageUpdatedAt !== source.get("updatedAt")
       || source.get("paymentRequestId")) {
