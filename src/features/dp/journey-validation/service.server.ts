@@ -1,12 +1,13 @@
 import 'server-only';
 
-import { addDays, format, parseISO } from 'date-fns';
+import { addDays, endOfWeek, format, parseISO } from 'date-fns';
 import type { DocumentSnapshot, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { hasPublishedScheduleVersion } from '@/lib/dp-schedule-publication';
+import { isApprovedVacationPeriod } from '@/lib/dp-vacation-schedule-rules';
 import type { DPJourney } from '@/types';
 
 import { getSchedule } from '../schedules/read-service.server';
@@ -17,6 +18,7 @@ import {
   type DPJourneyValidationResult,
   type DPJourneyValidationShift,
   type DPJourneyValidationShiftDefinition,
+  type DPJourneyVacationRange,
 } from './core';
 
 const CURRENT_SHIFT_LIMIT = 2_000;
@@ -27,6 +29,7 @@ const JOURNEY_LIMIT = 500;
 const SHIFT_DEFINITION_LIMIT = 500;
 const FIRESTORE_IN_LIMIT = 30;
 const DRAFT_EDIT_LIMIT = 500;
+const VACATION_LIMIT = 1_000;
 
 function stringValue(value: unknown) {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -89,6 +92,47 @@ async function loadJourneyCandidates() {
     });
   }
   return snapshot.docs.map((document) => ({ id: document.id, ...document.data() } as DPJourney));
+}
+
+async function loadApprovedVacations(userIds: string[], from: string, to: string) {
+  const approvedVacations = new Map<string, DPJourneyVacationRange[]>();
+  let remaining = VACATION_LIMIT;
+  for (const userChunk of chunks(userIds, FIRESTORE_IN_LIMIT)) {
+    const snapshot = await dbAdmin.collection('dp_vacations')
+      .where('userId', 'in', userChunk)
+      .where('status', '==', 'APPROVED').where('recordType', '==', 'gozo')
+      .where('endDate', '>=', from).where('startDate', '<=', to)
+      .orderBy('endDate').orderBy('startDate')
+      .select('userId', 'startDate', 'endDate')
+      .limit(remaining + 1)
+      .get();
+    if (snapshot.size > remaining) {
+      throw new AppError({
+        code: 'DP_JOURNEY_VALIDATION_VACATION_LIMIT',
+        kind: 'DATA_INTEGRITY',
+        safeMessage: 'Há períodos de férias demais para validar a escala com segurança.',
+      });
+    }
+    remaining -= snapshot.size;
+    for (const document of snapshot.docs) {
+      const userId = stringValue(document.get('userId'));
+      const period = {
+        status: 'APPROVED' as const, recordType: 'gozo' as const,
+        startDate: document.get('startDate'), endDate: document.get('endDate'),
+      };
+      if (!userId || !isApprovedVacationPeriod(period)) {
+        throw new AppError({
+          code: 'DP_JOURNEY_VALIDATION_VACATION_INVALID',
+          kind: 'DATA_INTEGRITY',
+          safeMessage: 'Há um período de férias inválido entre os participantes da escala.',
+        });
+      }
+      const ranges = approvedVacations.get(userId) ?? [];
+      ranges.push({ startDate: period.startDate, endDate: period.endDate });
+      approvedVacations.set(userId, ranges);
+    }
+  }
+  return approvedVacations;
 }
 
 export async function validateScheduleJourneys(params: {
@@ -274,7 +318,11 @@ export async function validateScheduleJourneys(params: {
     };
   });
 
-  const journeys = await loadJourneyCandidates();
+  const vacationThrough = format(endOfWeek(parseISO(periodEnd), { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const [journeys, approvedVacations] = await Promise.all([
+    loadJourneyCandidates(),
+    loadApprovedVacations(participantIds, historyFrom, vacationThrough),
+  ]);
   const shifts = [...historyShifts.values()].concat(currentShifts);
   const shiftDefinitionIds = [...new Set(shifts.flatMap((shift) => shift.shiftDefinitionId ? [shift.shiftDefinitionId] : []))];
   if (shiftDefinitionIds.length > SHIFT_DEFINITION_LIMIT) {
@@ -315,6 +363,7 @@ export async function validateScheduleJourneys(params: {
     people,
     shifts,
     shiftDefinitions,
+    approvedVacations,
     periodStart,
     periodEnd,
     historyFrom,

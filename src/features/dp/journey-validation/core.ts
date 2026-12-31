@@ -33,6 +33,8 @@ export type DPJourneyValidationPerson = DPJourneyResolutionTarget & {
   name?: string;
 };
 
+export type DPJourneyVacationRange = { startDate: string; endDate: string };
+
 export type DPJourneyValidationIssueCode =
   | 'JOURNEY_NOT_FOUND'
   | 'JOURNEY_AMBIGUOUS'
@@ -126,6 +128,7 @@ export function validateDPJourneySchedule(params: {
   people: Record<string, DPJourneyValidationPerson>;
   shifts: DPJourneyValidationShift[];
   shiftDefinitions?: Record<string, DPJourneyValidationShiftDefinition>;
+  approvedVacations?: ReadonlyMap<string, readonly DPJourneyVacationRange[]>;
   periodStart: string;
   periodEnd: string;
   historyFrom: string;
@@ -159,6 +162,8 @@ export function validateDPJourneySchedule(params: {
     const person = params.people[userId];
     const workedDates = workDatesByUser.get(userId) ?? new Set<string>();
     const dayOffDates = dayOffDatesByUser.get(userId) ?? new Set<string>();
+    const vacationRanges = params.approvedVacations?.get(userId) ?? [];
+    const isOnVacation = (date: string) => vacationRanges.some(({ startDate, endDate }) => startDate <= date && date <= endDate);
     const currentWorkDates = [...new Set(currentShifts.filter((shift) => shift.type === 'work').map((shift) => shift.date))].sort();
     const countsByDate: Record<string, number> = {};
     const predicted = new Set<string>();
@@ -283,6 +288,8 @@ export function validateDPJourneySchedule(params: {
           const journey = configured[0].result.status === 'resolved' ? configured[0].result.journey : undefined;
           if (!journey) throw new Error('Jornada resolvida ausente.');
           primaryJourney ??= journeySummary(journey, configured[0].result.status === 'resolved' ? configured[0].result.resolvedBy : 'company');
+          const countsAsRest = (date: string) => dayOffDates.has(date) && !workedDates.has(date)
+            && (distribution !== 'weekly' || !isOnVacation(date));
           const weeks: NonNullable<typeof restSummary>['weeks'] = [];
           for (let weekStart = startOfWeek(parseISO(params.periodStart), { weekStartsOn: 1 });
             format(weekStart, 'yyyy-MM-dd') <= params.periodEnd; weekStart = addDays(weekStart, 7)) {
@@ -296,9 +303,10 @@ export function validateDPJourneySchedule(params: {
                 message: `${person.name ?? 'Colaborador'}: não foi possível conferir a vigência da semana ${displayDate(start)} a ${displayDate(end)}.` });
               continue;
             }
-            const granted = dates.filter((date) => dayOffDates.has(date) && !workedDates.has(date)).length;
-            const required = distribution === 'weekly' ? 2 : 1;
+            const granted = dates.filter(countsAsRest).length;
             const weekWork = params.shifts.filter((shift) => shift.userId === userId && shift.type === 'work' && shift.date >= start && shift.date <= end);
+            const fullVacationWeek = distribution === 'weekly' && !weekWork.length && dates.every(isOnVacation);
+            const required = fullVacationWeek ? 0 : distribution === 'weekly' ? 2 : 1;
             const durations = weekWork.map((shift) => {
               if (shift.manualWorkMinutes !== undefined) return shift.manualWorkMinutes;
               const definition = shift.shiftDefinitionId ? params.shiftDefinitions?.[shift.shiftDefinitionId] : undefined;
@@ -321,7 +329,7 @@ export function validateDPJourneySchedule(params: {
               message: `${person.name ?? 'Colaborador'}: semana ${displayDate(start)} a ${displayDate(end)} tem ${Math.floor(workedMinutes / 60)}h${String(workedMinutes % 60).padStart(2, '0')} de trabalho; a jornada prevê ${Math.floor(weeklyLimit / 60)}h${String(weeklyLimit % 60).padStart(2, '0')}.` });
           }
           const monthRequired = Math.ceil(daysInMonth * 2 / 7);
-          const monthRestDates = [...dayOffDates].filter((date) => date >= params.periodStart && date <= params.periodEnd && !workedDates.has(date)).sort();
+          const monthRestDates = [...dayOffDates].filter((date) => date >= params.periodStart && date <= params.periodEnd && countsAsRest(date)).sort();
           const monthGranted = monthRestDates.length;
           const monthAvailable = Array.from({ length: daysInMonth }, (_, index) => format(addDays(parseISO(params.periodStart), index), 'yyyy-MM-dd'))
             .filter((date) => !workedDates.has(date) && !dayOffDates.has(date)).length;
@@ -369,7 +377,8 @@ export function validateDPJourneySchedule(params: {
               const date = format(cursor, 'yyyy-MM-dd');
               const sundayJourney = resolveAt(date);
               const cadence = sundayJourney.status === 'resolved' ? sundayJourney.journey.weeklyRest?.sundayCadenceWeeks : undefined;
-              consecutiveSundays = dayOffDates.has(date) && !workedDates.has(date) ? 0 : consecutiveSundays + 1;
+              const vacationSunday = distribution === 'weekly' && isOnVacation(date) && !workedDates.has(date);
+              consecutiveSundays = countsAsRest(date) || vacationSunday ? 0 : consecutiveSundays + 1;
               if (date >= params.periodStart && cadence && consecutiveSundays >= cadence) issues.push({ code: 'SUNDAY_REST_MISSING', userId,
                 date, journeyId: journey.id, blocking: true,
                 message: `${person.name ?? 'Colaborador'}: repouso dominical necessário em ${displayDate(date)}.` });

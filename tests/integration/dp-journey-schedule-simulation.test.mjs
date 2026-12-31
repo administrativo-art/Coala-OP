@@ -261,3 +261,53 @@ test('simula escala mensal mista, continuidade, bloqueios e novo fechamento', as
   assert.equal(manual.people[ids.clara].status, 'manual_review');
   assert.ok(manual.issues.some((issue) => issue.code === 'JOURNEY_MANUAL_REVIEW' && issue.userId === ids.clara));
 });
+
+test('validação da escala usa apenas o gozo aprovado do participante para dispensar repousos', async (t) => {
+  await cleanup();
+  const pending = dbAdmin.collection('dp_vacations').doc('journey-simulation-pending-vacation');
+  const allowance = dbAdmin.collection('dp_vacations').doc('journey-simulation-allowance');
+  t.after(async () => {
+    await Promise.all([pending.delete(), allowance.delete()]);
+    await cleanup();
+  });
+  const batch = dbAdmin.batch();
+  batch.set(dbAdmin.collection('dp_units').doc(ids.primaryUnit), { name: 'Unidade principal' });
+  batch.set(dbAdmin.collection('users').doc(ids.alice), {
+    username: 'Alice', isActive: true, unitId: ids.primaryUnit, unitIds: [ids.primaryUnit],
+  });
+  batch.set(dbAdmin.collection('dp_journeys').doc(ids.companyJourney), {
+    ...journey({ id: ids.companyJourney, name: 'Semanal', maxConsecutiveWorkDays: 5, applicability: { scope: { kind: 'company' } } }),
+    weeklyRest: { placement: 'schedule', maxConsecutiveWorkDays: 5, distribution: 'weekly', sundayCadenceWeeks: 2 },
+  });
+  batch.set(dbAdmin.collection('dp_schedules').doc(ids.currentSchedule), {
+    name: 'Janeiro de 2027', year: 2027, month: 1, unitId: ids.primaryUnit, shiftCount: 3,
+  });
+  batch.set(dbAdmin.collection('dp_schedules').doc(ids.previousSchedule), {
+    name: 'Dezembro de 2026', year: 2026, month: 12, unitId: ids.supportUnit, shiftCount: 2,
+  });
+  addShift(batch, ids.previousSchedule, ids.alice, '2026-12-27', 'day_off', ids.supportUnit);
+  addShift(batch, ids.previousSchedule, ids.alice, '2026-12-28', 'day_off', ids.supportUnit);
+  addShift(batch, ids.currentSchedule, ids.alice, '2027-01-01', 'day_off');
+  addShift(batch, ids.currentSchedule, ids.alice, '2027-01-02', 'work');
+  addShift(batch, ids.currentSchedule, ids.alice, '2027-01-03', 'work');
+  const period = { userId: ids.alice, startDate: '2027-01-04', endDate: '2027-02-02' };
+  batch.set(pending, { ...period, recordType: 'gozo', status: 'DRAFT' });
+  batch.set(allowance, { ...period, recordType: 'venda', status: 'APPROVED' });
+  await batch.commit();
+
+  const validate = () => validateScheduleJourneys({ context, scheduleId: ids.currentSchedule });
+  const withoutGozo = await validate();
+  assert.equal(withoutGozo.issues.filter((issue) => issue.blocking && issue.code === 'WEEKLY_REST_MISSING').length, 4);
+  assert.equal(withoutGozo.issues.filter((issue) => issue.blocking && issue.code === 'SUNDAY_REST_MISSING').length, 4);
+
+  await pending.update({ status: 'APPROVED' });
+  const approved = await validate();
+  assert.equal(approved.issues.filter((issue) => issue.blocking).length, 0);
+  assert.deepEqual(approved.people[ids.alice].restSummary.monthRestDates, ['2027-01-01']);
+  assert.deepEqual(approved.people[ids.alice].restSummary.weeks.map((week) => week.required), [2, 0, 0, 0, 0]);
+  assert.equal((await dbAdmin.collection('dp_schedules').doc(ids.currentSchedule).collection('shifts').get()).size, 3);
+
+  await pending.update({ status: 'CANCELLED' });
+  const cancelled = await validate();
+  assert.equal(cancelled.issues.filter((issue) => issue.blocking).length, 8);
+});
