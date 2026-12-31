@@ -60,6 +60,8 @@ Rascunhos locais recebem fingerprint versionado que publicadores antigos tratam 
 
 Verificação dirigida: `npm run test:integration -- --dsr-local`, exclusivamente em emuladores `demo-coala-repository`, cobre publicação local sem vínculo externo, remoção local e preservação da operação remota, ACL e vínculo revalidado, rota autenticada, fechamento e controles legados. Não constitui certificação legal do regime de trabalho nem implantação desta capacidade.
 
+Na distribuição semanal, a conferência de jornada consulta o gozo de férias aprovado dos participantes. Uma semana inteira coberta por férias e sem trabalho tem exigência de zero DSR. Um domingo coberto por férias e sem trabalho interrompe a sequência usada para a cadência dominical. Semanas parcialmente cobertas continuam com a exigência semanal vigente. O resumo conta DSR registrado fora das férias e mostra as semanas dispensadas como férias aprovadas. A validação de ocupação da publicação rejeita trabalho ou DSR em datas de gozo aprovado.
+
 ## Entrada e percurso
 
 **Quem aparece no editor (10/2026):** o editor filtra as pessoas ativas pelo vínculo de jornada (`isWorkforceEmploymentRelationship`) e, dentro desse grupo, mostra como equipe habitual apenas pessoas com `unitIds` ou quiosque atribuído à unidade ([regra da lista](../../../src/lib/dp-schedule-roster.ts)). Turnos e DSR de cobertura aparecem somente na data do lançamento e não acrescentam a pessoa à equipe do mês. A célula sem lançamento de uma pessoa da equipe diz “Sem turno neste dia”; férias aprovadas têm rótulo próprio. O cartão de cobertura externa mostra a unidade de origem quando registrada. O campo legado `operacional` não é usado nesse filtro.
