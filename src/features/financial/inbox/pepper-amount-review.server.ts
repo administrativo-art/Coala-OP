@@ -60,12 +60,30 @@ function forecastEntry(doc: FirebaseFirestore.DocumentSnapshot, workspaceId: str
 }
 
 async function readForecastObligation(transaction: FirebaseFirestore.Transaction, workspaceId: string,
-  entry: ReturnType<typeof forecastEntry>) {
+  entry: ReturnType<typeof forecastEntry>, individualApproval = false) {
   const explicitId = entry.expense.obligationId;
   const id = explicitId ?? `obl_${entry.preview.id}`;
   if (!isFinancialResourceId(id)) throw invalid();
   const snapshot = await transaction.get(financialDbAdmin.collection("financialObligations").doc(id));
-  if (!snapshot.exists) return explicitId == null ? { ref: null, stamp: null } : null;
+  if (!snapshot.exists) {
+    const missing = { ref: null, stamp: null };
+    if (!individualApproval) return explicitId == null ? missing : null;
+    if (id !== `obl_${entry.preview.id}`) return null;
+
+    const [relatedExpenses, ...links] = await Promise.all([
+      transaction.get(financialDbAdmin.collection("expenses").where("obligationId", "==", id).limit(2)),
+      transaction.get(financialDbAdmin.collection("expenses").where("reconciledProvisionId", "==", entry.preview.id).limit(1)),
+      transaction.get(financialDbAdmin.collection("financialObligations").where("forecastExpenseId", "==", entry.preview.id).limit(1)),
+      transaction.get(financialDbAdmin.collection("financialInboxMessages").where("obligationId", "==", id).limit(1)),
+      transaction.get(financialDbAdmin.collection("financialInboxMessages").where("linkedProvisionId", "==", entry.preview.id).limit(1)),
+      transaction.get(financialDbAdmin.collection("obligationPaymentLinks").where("obligationId", "==", id).limit(1)),
+      transaction.get(financialDbAdmin.collection("paymentAdjustments").where("obligationId", "==", id).limit(1)),
+      transaction.get(financialDbAdmin.collection("bankPaymentRequests").where("obligationId", "==", id).limit(1)),
+    ]);
+    if (relatedExpenses.docs.some(doc => doc.id !== entry.preview.id) || links.some(link => !link.empty)) return null;
+    // The normal inbox link writes this canonical obligation only after the answer is verified.
+    return missing;
+  }
   if (!snapshot.updateTime || snapshot.get("workspaceId") !== workspaceId
     || snapshot.get("unitId") !== entry.expense.unitId
     || snapshot.get("seriesKey") !== entry.expense.provisionSeriesKey
@@ -90,7 +108,7 @@ export async function readPepperAmountForecasts(transaction: FirebaseFirestore.T
     doc.get("provisionCompetence") === candidate.competence && editableForecast(doc.data())).length !== 1) throw invalid();
   const current = forecastEntry(target, workspaceId, rule, candidate, supplierName, candidate.competence);
   if (current.cents !== candidate.provisionedAmountCents || current.dueDate !== candidate.dueDate) throw invalid();
-  const currentObligation = await readForecastObligation(transaction, workspaceId, current);
+  const currentObligation = await readForecastObligation(transaction, workspaceId, current, Boolean(rule.inboxApproval));
   if (!currentObligation) throw invalid();
   const openFuture = rule.inboxApproval ? [] : documents.docs.flatMap(doc => {
     const expense = doc.data();
