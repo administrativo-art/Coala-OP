@@ -1,12 +1,13 @@
 import 'server-only';
 
-import { addDays, endOfWeek, format, parseISO } from 'date-fns';
+import { addDays, eachDayOfInterval, endOfWeek, format, parseISO } from 'date-fns';
 import type { DocumentSnapshot, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { hasPublishedScheduleVersion } from '@/lib/dp-schedule-publication';
+import { resolveDPJourney } from '@/lib/dp-journey-resolution';
 import { isApprovedVacationPeriod } from '@/lib/dp-vacation-schedule-rules';
 import type { DPJourney } from '@/types';
 
@@ -320,11 +321,19 @@ export async function validateScheduleJourneys(params: {
     };
   });
 
-  const vacationThrough = format(endOfWeek(parseISO(periodEnd), { weekStartsOn: 1 }), 'yyyy-MM-dd');
-  const [journeys, approvedVacations] = await Promise.all([
-    loadJourneyCandidates(),
-    loadApprovedVacations(participantIds, historyFrom, vacationThrough),
-  ]);
+  const journeys = await loadJourneyCandidates();
+  const firstDay = parseISO(periodStart);
+  const lastDay = parseISO(periodEnd);
+  const monthDates = eachDayOfInterval({ start: firstDay, end: lastDay }).map((day) => format(day, 'yyyy-MM-dd'));
+  const weeklyParticipants = participantIds.filter((userId) => {
+    const target = people[userId];
+    return target && monthDates.some((date) => {
+      const result = resolveDPJourney({ journeys, target, date });
+      return result.status === 'resolved' && result.journey.weeklyRest?.distribution === 'weekly';
+    });
+  });
+  const vacationThrough = format(endOfWeek(lastDay, { weekStartsOn: 1 }), 'yyyy-MM-dd');
+  const approvedVacations = await loadApprovedVacations(weeklyParticipants, historyFrom, vacationThrough);
   const shifts = [...historyShifts.values()].concat(currentShifts);
   const shiftDefinitionIds = [...new Set(shifts.flatMap((shift) => shift.shiftDefinitionId ? [shift.shiftDefinitionId] : []))];
   if (shiftDefinitionIds.length > SHIFT_DEFINITION_LIMIT) {

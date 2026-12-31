@@ -266,12 +266,13 @@ test('validação da escala usa apenas o gozo aprovado do participante para disp
   await cleanup();
   const pending = dbAdmin.collection('dp_vacations').doc('journey-simulation-pending-vacation');
   const allowance = dbAdmin.collection('dp_vacations').doc('journey-simulation-allowance');
+  const monthlyVacation = dbAdmin.collection('dp_vacations').doc('journey-simulation-monthly-vacation');
   const additionalUsers = Array.from({ length: 12 }, (_, index) => `${ids.alice}-extra-${String(index).padStart(2, '0')}`);
   const additionalRecords = additionalUsers.map(userId => ({
     userId, user: dbAdmin.collection('users').doc(userId), vacation: dbAdmin.collection('dp_vacations').doc(userId),
   }));
   t.after(async () => {
-    await Promise.all([pending.delete(), allowance.delete(),
+    await Promise.all([pending.delete(), allowance.delete(), monthlyVacation.delete(),
       ...additionalRecords.flatMap(({ user, vacation }) => [user.delete(), vacation.delete()]),
     ]);
     await cleanup();
@@ -320,7 +321,22 @@ test('validação da escala usa apenas o gozo aprovado do participante para disp
   assert.deepEqual(approved.people[ids.alice].restSummary.weeks.map((week) => week.required), [2, 0, 0, 0, 0]);
   assert.equal((await dbAdmin.collection('dp_schedules').doc(ids.currentSchedule).collection('shifts').get()).size, (additionalUsers.length + 1) * 3);
 
+  const monthlyUser = additionalUsers.at(-1);
+  const monthly = dbAdmin.batch();
+  monthly.set(dbAdmin.collection('dp_journeys').doc(ids.functionJourney), {
+    ...journey({
+      id: ids.functionJourney, name: 'Mensal', maxConsecutiveWorkDays: 5,
+      applicability: { scope: { kind: 'company' }, collaboratorIds: [monthlyUser] },
+    }),
+    weeklyRest: { placement: 'schedule', maxConsecutiveWorkDays: 5, distribution: 'monthly_collective' },
+  });
+  monthly.set(monthlyVacation, { ...period, userId: monthlyUser, startDate: '2027-01-00', recordType: 'gozo', status: 'APPROVED' });
+  await monthly.commit();
+  const mixed = await validate();
+  assert.equal(mixed.people[monthlyUser].restSummary.distribution, 'monthly_collective');
+  assert.equal(mixed.issues.filter((issue) => issue.userId === ids.alice && issue.blocking).length, 0);
+
   await pending.update({ status: 'CANCELLED' });
   const cancelled = await validate();
-  assert.equal(cancelled.issues.filter((issue) => issue.blocking).length, 8);
+  assert.equal(cancelled.issues.filter((issue) => issue.userId === ids.alice && issue.blocking).length, 8);
 });
