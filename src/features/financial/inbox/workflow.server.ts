@@ -26,7 +26,7 @@ import {
   getFinancialInboxAutomationSettings,
   getTrustedInboxSuppliers,
 } from "./automation-settings.server";
-import { shouldAttemptFinancialInboxDocumentAi, triageFinancialInboxMessage } from "./triage-policy";
+import { hasVerifiedInboxSender, shouldAttemptFinancialInboxDocumentAi, triageFinancialInboxMessage } from "./triage-policy";
 import { canCommitFinancialInboxAnalysis } from "./analysis-commit-policy";
 import { forecastAllocationsMatchConfirmedAmount } from "./account-allocation-confirmation";
 import { forecastWorkspaceMatches } from "./forecast-workspace";
@@ -246,7 +246,7 @@ export async function analyzeFinancialInboxMessage(
   const initialTriage = triageFinancialInboxMessage({
     classification: message.classification, senderDomain: message.senderDomain,
     attachments: message.attachments, trustedSuppliers,
-    senderAuthenticated: message.senderAuthentication?.status === "pass",
+    senderAuthenticated: hasVerifiedInboxSender(message),
   });
   const deterministicDocuments = await prepareFinancialInboxDocuments(message, false);
   const deterministicClassification = classifyFinancialEmail({
@@ -260,7 +260,7 @@ export async function analyzeFinancialInboxMessage(
   const deterministicTriage = triageFinancialInboxMessage({
     classification: deterministicClassification, senderDomain: message.senderDomain,
     attachments: deterministicDocuments.attachments, trustedSuppliers,
-    senderAuthenticated: message.senderAuthentication?.status === "pass",
+    senderAuthenticated: hasVerifiedInboxSender(message),
   });
   const analysisCanResolve = !message.linkedProvisionId && EXISTING_EXPENSE_BOLETO_DEFAULT_STATUS.includes(message.status);
   let expenseBoletoRequiresReview = false;
@@ -289,7 +289,7 @@ export async function analyzeFinancialInboxMessage(
     initial: initialTriage,
     afterDeterministicExtraction: deterministicTriage,
     attachments: deterministicDocuments.attachments,
-    authenticatedTrustedDomain: message.senderAuthentication?.status === "pass"
+    authenticatedTrustedDomain: hasVerifiedInboxSender(message)
       && Boolean(message.senderDomain && trustedSuppliers.some((supplier) => supplier.senderDomain === message.senderDomain)),
   });
   const documents = allowDocumentAi
@@ -311,7 +311,7 @@ export async function analyzeFinancialInboxMessage(
   const triage = triageFinancialInboxMessage({
     classification, senderDomain: message.senderDomain,
     attachments: documents.attachments, trustedSuppliers,
-    senderAuthenticated: message.senderAuthentication?.status === "pass",
+    senderAuthenticated: hasVerifiedInboxSender(message),
   });
 
   let expenseCandidates: InboxExpenseCandidate[] = [];

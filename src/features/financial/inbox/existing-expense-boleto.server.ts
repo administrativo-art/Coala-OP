@@ -22,7 +22,7 @@ import { planFinancialInboxPaymentProjection } from "./payment-projection";
 import { maskPaymentBarcode } from "./parser";
 import { FINANCIAL_INBOX_RESOLUTION_VERSION, identifiedFinancialInboxResolution } from "./resolution-contract";
 import { buildFinancialInboxSearchTerms, FINANCIAL_INBOX_SEARCH_INDEX_VERSION } from "./search-index";
-import { triageFinancialInboxMessage } from "./triage-policy";
+import { hasVerifiedInboxSender, triageFinancialInboxMessage } from "./triage-policy";
 import type { FinancialInboxMessage } from "./types";
 
 type AnalysisEvidence = {
@@ -160,7 +160,7 @@ export async function recognizeExistingExpenseBoleto(params: RecognitionParams) 
       classification,
       triage: triageFinancialInboxMessage({
         classification, senderDomain: message.senderDomain, attachments: message.attachments,
-        senderAuthenticated: message.senderAuthentication?.status === "pass",
+        senderAuthenticated: hasVerifiedInboxSender(message),
       }),
       resolutionContractVersion: FINANCIAL_INBOX_RESOLUTION_VERSION,
       paymentRequestId: request.id,

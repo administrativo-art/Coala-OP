@@ -72,7 +72,7 @@ const [rule] = pepperRulesSchema.parse([{
 const message = {
   id, workspaceId, status: "linked", updatedAt: now.toISOString(), receivedAt: now.toISOString(), subject: "Cobrança sintética",
   linkedExpenseId: expenseId, linkedExpenseInstallmentNumber: 1,
-  provider: "resend", senderDomain: "example.com", senderAuthentication: { status: "pass" },
+  provider: "resend", senderDomain: "example.com", senderAuthentication: { status: "pass", method: "dmarc", authenticatedDomain: "example.com", source: "resend" },
   classification: { documentType: "charge", financeLikely: true, amountCents: 146798, barcode, competence,
     dueDate: due, billingIdentity: { supplierTaxId: supplierCnpj, customerAccount: "123456" } },
   attachments: [{ archiveStatus: "stored", sha256: "d".repeat(64), extractedHints: { barcode, amountCents: 146798,
