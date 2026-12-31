@@ -38,8 +38,12 @@ function documentedLine(section: string, aliases: string[]): DocumentLine | null
   return Number.isSafeInteger(cents) && cents > 0 ? { label: label!.replace(/\s+/g, " "), cents } : null;
 }
 
+const fppNames = ["FPP", "FUNDO DE PROPAGANDA"].map(name =>
+  name.split(" ").map(word => [...word].join("[.\\s]*")).join("\\s+"));
+const fppPattern = new RegExp("\\b(?:" + fppNames.join("|") + ")\\b");
+
 export function hasPepperDocumentFpp(text: string, equivalentTexts: string[] = []) {
-  return [text, ...equivalentTexts].some(version => /\b(?:F[.\s]*P[.\s]*P|FUNDO\s+DE\s+PROPAGANDA)\b/
+  return [text, ...equivalentTexts].some(version => fppPattern
     .test(version.toUpperCase().replace(/[-\u00ad]\s*\r?\n\s*/g, "")));
 }
 

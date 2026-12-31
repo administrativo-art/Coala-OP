@@ -139,6 +139,8 @@ test("a composição do boleto coincide entre as vias Demonstrativo e Referênci
   assert.equal(hasPepperDocumentFpp(alternative), true);
   assert.equal(hasPepperDocumentFpp("Instruções ao pagador. TAXA FUNDO DE\nPROPAGAN-\nDA"), true);
   assert.equal(hasPepperDocumentFpp("Taxa F.\nP.P. 50,00"), true);
+  assert.equal(hasPepperDocumentFpp("Demonstrativo: Condomínio 550,00; Energia 971,10. Instruções: Fundo de Propagan\nda"), true);
+  assert.equal(hasPepperDocumentFpp("Demonstrativo: Condomínio 550,00; Energia 971,10."), false);
   assert.equal(samePepperDocumentBreakdown(main, 152110, policy, verified, [alternative]), true);
   const divergent = alternative.replace("500,00", "550,00").replace("TAXA FPP 50,00.", "");
   assert.equal(samePepperDocumentBreakdown(main, 152110, policy, verified, [divergent]), false);
