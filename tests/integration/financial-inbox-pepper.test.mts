@@ -350,7 +350,8 @@ try {
         ...(changeFuture ? { fixedChangeEvidence: { reference: "AVISO-01", competence: futureMonth,
           fixedCents: 60_000, messageId: noticeId, fileId: "notice", sha256: sha(noticeBytes) } } : {}) } }]);
     const current = financialDbAdmin.collection("expenses").doc(`variance_current_${suffix}`);
-    const currentObligation = financialDbAdmin.collection("financialObligations").doc(`variance_current_obligation_${suffix}`);
+    const currentObligation = financialDbAdmin.collection("financialObligations").doc(changeFuture
+      ? `variance_current_obligation_${suffix}` : `obl_${current.id}`);
     const future = financialDbAdmin.collection("expenses").doc(`variance_future_${suffix}`);
     const futureObligation = financialDbAdmin.collection("financialObligations").doc(`variance_obligation_${suffix}`);
     const closed = financialDbAdmin.collection("expenses").doc(`variance_closed_${suffix}`);
@@ -380,8 +381,10 @@ try {
       provisionSuggestion: suggestion,
     } as unknown as typeof forecastMessage;
     await Promise.all([
-      current.set(currentForecast), currentObligation.set({ workspaceId, unitId: "demo_unit", seriesKey, competenceKey: competence, forecastExpenseId: current.id, status: "OPEN",
-        summary: { forecastAmountCents: plannedCents, actualAmountCents: null, paymentEvidenceStatus: "NONE" } }),
+      current.set(currentForecast), ...(changeFuture ? [currentObligation.set({
+        workspaceId, unitId: "demo_unit", seriesKey, competenceKey: competence, forecastExpenseId: current.id, status: "OPEN",
+        summary: { forecastAmountCents: plannedCents, actualAmountCents: null, paymentEvidenceStatus: "NONE" },
+      })] : []),
       future.set({ ...amounts(futureMonth, nextDue, 135_000), obligationId: futureObligation.id }),
       futureObligation.set({ workspaceId, unitId: "demo_unit", seriesKey, competenceKey: futureMonth, forecastExpenseId: future.id, status: "OPEN",
         summary: { forecastAmountCents: 135_000, actualAmountCents: null, paymentEvidenceStatus: "NONE" } }),
@@ -413,8 +416,16 @@ try {
       assert.equal(pepperCase(toReview, today, [expiredRule, amountRule])?.rule?.id, amountRule.id);
       await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
         { ...expected, documentSha256: "b".repeat(64) }, approvalInput), /identidade da cobrança/);
+      await current.update({ obligationId: "missing_noncanonical_obligation" });
+      await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), /provisão e suas parcelas/);
+      await current.update({ obligationId: currentObligation.id });
+      const strayLink = financialDbAdmin.collection("obligationPaymentLinks").doc("legacy_orphan_payment_link");
+      await strayLink.set({ obligationId: currentObligation.id });
+      await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), /provisão e suas parcelas/);
+      await strayLink.delete();
       assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput),
         { status: "open", id: toReview.id });
+      assert.equal((await currentObligation.get()).exists, false);
       assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput),
         { status: "open", id: toReview.id });
       const configured = await settings.get();
@@ -495,6 +506,7 @@ try {
       input.version = newReview!.version;
     }
     await answerPepperReview(operator, toReview.id, input);
+    if (!changeFuture) assert.equal((await currentObligation.get()).exists, false);
     if (changeFuture) {
       let pausedAfterLink = false;
       const sourceRef = financialDbAdmin.collection("financialInboxMessages").doc(toReview.id);
@@ -516,6 +528,12 @@ try {
     assert.deepEqual(await resumePepperReview(toReview.id), { status: "prepared" });
     assert.equal((await current.get()).get("status"), "reconciled");
     const actual = await financialDbAdmin.collection("expenses").doc(`inbox_${toReview.id}`).get();
+    if (!changeFuture) {
+      const obligation = await currentObligation.get();
+      assert.equal(obligation.get("forecastExpenseId"), current.id);
+      assert.equal(obligation.get("actualExpenseId"), actual.id);
+      assert.equal(obligation.get("summary.forecastAmountCents"), plannedCents);
+    }
     assert.equal(actual.get("totalValue"), billedCents / 100);
     assert.deepEqual((actual.get("accountAllocations") as { amount: number }[]).map(row => row.amount),
       [input.fixedCents / 100, input.variableCents / 100]);
