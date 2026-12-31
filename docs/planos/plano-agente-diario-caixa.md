@@ -28,7 +28,7 @@ A conciliação desta rotina é da cobrança com a previsão, a despesa ou a obr
 
 A cobrança permanece em **Precisa de resposta** com o motivo, a evidência disponível e os campos ainda necessários. A pessoa toca no aviso, abre a cobrança autenticada e responde só aos campos indicados. Ao confirmar, o backend valida a resposta, registra autor, data e versão da cobrança e retoma Pepper naquele item. A resposta vale para a cobrança atual. Uma regra reutilizável para cobranças futuras segue a configuração financeira própria.
 
-O primeiro formulário implementado é o rateio. Ele inclui os centros autorizados pela regra, valida que a divisão soma 100% e retoma aquela cobrança ao salvar. Divergências de documento, identidade, valor ou regra ainda são revisadas no fluxo da Caixa.
+O primeiro formulário publicado é o rateio. Ele inclui os centros autorizados pela regra, valida que a divisão soma 100% e retoma aquela cobrança ao salvar. A implementação local da revisão de valor trata duas apropriações contábeis em uma previsão recorrente. Documento ou identidade conflitantes continuam em revisão na Caixa.
 
 Todos os usuários podem receber avisos do Coala Go conforme o assunto, suas atribuições e o acesso ao item. A configuração proposta fica em **Usuários e Permissões → Perfis → Notificações**. Em 30/12/2026, o usuário definiu estes casos.
 
@@ -44,6 +44,36 @@ Em **Perfis → Sistema → Financeiro**, a pessoa precisa de **Visualizar cobra
 O conteúdo do push é genérico e o detalhe aparece após login e nova verificação de permissões. A pendência também aparece em **Para fazer**. O Coala cria um aviso interno por versão da pendência e destinatário autorizado. A pendência fica na fila interna mesmo sem destinatário de push. Dois operadores que respondam ao mesmo tempo recebem o estado atual, com uma única resposta registrada por versão.
 
 A simulação inicial verifica os motivos e o que Pepper executaria depois da resposta. A resolução móvel exige a tela, contratos e teste de ponta a ponta separados do horário da rotina.
+
+## Catálogo proposto de atuação
+
+Catálogo para avaliação em simulação, originado pela revisão de um boleto recorrente que agrupava uma tarifa fixa e um consumo variável. A Caixa reconheceu uma previsão provável, mas a diferença de valor impediu a entrada do caso na rotina. O fluxo publicado de conciliação automática exige valor exato e confiança alta para a previsão. A candidata do primeiro piloto registra a divergência na execução de teste e exige confirmação da composição antes do preparo.
+
+A regra de **reconhecimento** usa fornecedor e favorecido verificados, unidade, contrato ou identificação do cliente, tipo de cobrança, competência, vencimento e documento. O valor ajuda a decidir o tratamento. Uma correspondência provável com valor diferente entra para análise quando há evidência suficiente de que a cobrança pode ser daquela série. Se houver mais de uma candidata compatível, Pepper apresenta a dúvida à pessoa com acesso a essas despesas.
+
+A regra de **tratamento** registra quem aprovou, versão, vigência, escopo por fornecedor, contrato e unidade, operações permitidas, conta, centro, componentes, regra de rateio e limites de variação quando couber. Cada componente indica sua origem documental e se altera apenas a ocorrência, as provisões futuras ou ambas. Os limites são definidos por série na aprovação, com suporte a aumento e redução. A configuração é financeira. As permissões do Coala Go determinam quem pode ver e responder à pendência.
+
+| Situação | Tratamento candidato |
+| --- | --- |
+| Uma provisão com documento válido, identidade certa e valor exato | Conciliar, vincular, aplicar a classificação e o rateio aprovados e preparar a solicitação. |
+| Despesa já lançada, sem ordem e com correspondência inequívoca | Vincular o boleto e preparar uma única solicitação. |
+| Despesa recorrente sem provisão, com regra que autoriza o lançamento | Criar a despesa, aplicar conta, centro e rateio já aprovados, vincular e preparar. |
+| Consumo mensal variável, discriminado no documento, com fórmula e limite aprovados | Ajustar a ocorrência pela medição comprovada, conciliar e preparar. Antes de liberar a regra, validar aumento, redução e valor fora do limite. |
+| Boleto que reúne tarifa fixa e consumo, com divergência de valor | Identificar a provável provisão e pedir confirmação em **Para fazer** quando a composição, o motivo ou o alcance do ajuste estiverem em aberto. |
+| Reajuste de componente fixo ou mudança de rateio recorrente | Mostrar a evidência, o componente, a vigência e os lançamentos futuros afetados. Aplicar somente as mudanças confirmadas por pessoa habilitada. |
+| Conta, centro, rateio ou vínculo entre candidatas que exigem decisão | Pedir somente os campos pendentes. Retomar a mesma cobrança com a resposta registrada. |
+| Segundo e-mail ou cópia da mesma cobrança, ordem vigente ou liquidação comprovada | Reconhecer o registro anterior pela evidência, gravar o motivo e evitar outro preparo. |
+| Vencimento expirado, segunda via com alteração ou cobrança de juros e multa | Identificar a ordem original e encaminhar para revisão do documento, do valor e da data. Se houver envio ao banco, usar o procedimento de revisão da ordem existente. |
+| Favorecido, conta ou entidade pagadora divergente, ou documento essencial inválido | Encaminhar para revisão de identidade ou documentação antes de liberar o preparo. |
+
+### Primeiro piloto — tarifa fixa e consumo no mesmo boleto
+
+1. Pepper lê a cobrança e a provisão sugerida e destaca o total, a diferença e a evidência de cada componente. O Coala exibe a pendência no **Coala Go → Para fazer** para quem tem acesso à unidade e pode fazer a ação correspondente.
+2. A pessoa confirma a despesa e a composição do boleto. Pode aprovar o ajuste daquela competência ou, com evidência de mudança recorrente, aprovar também a vigência e o recálculo das provisões futuras em aberto da mesma série. A prévia mostra cada valor antes e depois.
+3. O backend confere se o total dos componentes e do rateio coincide com o boleto, se as versões continuam atuais e se as provisões selecionadas permanecem editáveis. A aplicação altera o componente confirmado, mantém a parte variável futura sob sua regra e preserva competências fechadas, despesas liquidadas e ordens vigentes. Pepper retoma a cobrança, grava o vínculo e prepara a ordem para autorização do Financeiro.
+4. A trilha guarda a evidência, a versão da regra, os valores anteriores e posteriores e as decisões sobre a cobrança e as provisões futuras. Uma resposta sobre esta ocorrência vale para a versão atual do documento. A aprovação de uma regra que dará autonomia em outras ocorrências é registrada na configuração financeira.
+
+O backend registra um motivo por caso analisado, incluindo os que ficam fora do preparo. Para liberar a regra, comparar o filtro vigente com a proposta em casos sintéticos equivalentes. Cobrir valor exato, consumo maior e menor, alteração do fixo com vigência, componentes sem discriminação, candidata ambígua, limite excedido, nova versão do boleto, duplicidade e falha entre ajuste e preparo. Confirmar que a retomada preserva uma única ordem e que o Financeiro recebe o estado **Aguardando autorização**. A autorização, o envio e o acompanhamento bancário permanecem nos fluxos financeiros próprios.
 
 ## Implantação
 
@@ -67,4 +97,8 @@ O piloto depende do [reconhecimento de cobranças já tratadas](plano-caixa-trat
 
 O [procedimento atual de Pepper](../engineering/pepper-payment-operations.md) exige autorização específica por boleto. Para liberar a execução recorrente, a política precisa identificar em quais cobranças e operações se aplica a autorização de conciliar, vincular, lançar, ratear e preparar. A autorização financeira e o envio bancário seguem com os operadores.
 
-O emulador confirmou o preparo com despesa já vinculada, a resposta do rateio, a retomada e a ausência de ordem duplicada ou enviada ao Inter. A publicação aguarda as revisões independentes de qualidade e segurança. O piloto real depende da confirmação da primeira regra e do caso de teste, após a publicação.
+O emulador confirmou o preparo com despesa já vinculada, a resposta do rateio, a retomada e a ausência de ordem duplicada ou enviada ao Inter. A rotina diária foi publicada e a primeira rodada de produção concluiu em simulação. O piloto de divergência de valor depende da nova revisão móvel e da aprovação da primeira regra de tratamento.
+
+A regra candidata do primeiro piloto delimita uma série por fornecedor, unidade e prévia versionada da previsão. Quando o boleto e a previsão não têm número de conta do cliente, a regra exige uma referência identificadora específica da unidade, do contrato ou do pagador presente no texto extraído do PDF. A pessoa no aplicativo confirma a mesma referência. O boleto precisa estar arquivado e ter linha válida, CNPJ, remetente autenticado e correspondência de competência e vencimento. O servidor confere os bytes e a versão do PDF na confirmação. O recálculo futuro exige uma linha discriminada que comprove o valor fixo ou um PDF de contrato ou comunicado previamente registrado na regra com referência, vigência e novo valor fixo. A existência de ordem ou pagamento vinculado à despesa ou à obrigação retira aquela previsão do ajuste automático.
+
+A validação local cobriu extração determinística de PDF, documento com OCR, revisão de valor e retomada, decisão mensal e atualização do componente fixo das provisões futuras. O teste em emuladores confirmou a proteção de unidade, documento ausente, mudança da previsão ou obrigação, pagamento existente e valor de desconto. A primeira regra em produção aguarda publicação e cadastro com a identidade e a evidência da série.

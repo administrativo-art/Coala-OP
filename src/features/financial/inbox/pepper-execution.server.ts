@@ -9,9 +9,11 @@ import { cliExpenseCreateSchema } from "../expenses/cli-create-contract";
 import { paymentBarcodeHash } from "./document-identity";
 import { createInboxBarcodePaymentRequest } from "../payment-requests/service.server";
 import type { ConfirmedInboxDocumentInput } from "./confirmed-document";
-import { PEPPER_ACTOR, pepperCase, pepperExpenseMatches, pepperRuleFingerprint, pepperRulesSchema, type PepperCase, type PepperRule } from "./pepper-policy";
+import { PEPPER_ACTOR, pepperAmountDocument, pepperCase, pepperExpenseMatches, pepperRuleFingerprint, pepperRulesSchema, type PepperCase, type PepperRule } from "./pepper-policy";
 import { notifyPepperInterPayment } from "./pepper-notification.server";
-import { pepperReviewAnswerSchema } from "./pepper-review-contract";
+import { pepperAmountAnswerSchema, pepperReviewAnswerSchema } from "./pepper-review-contract";
+import { applyPepperFutureAmounts, readPepperAmountForecasts, samePepperAmountPreview, validPepperAmountAnswer,
+  type PepperAmountReview } from "./pepper-amount-review.server";
 import { getFinancialInboxMessage } from "./repository.server";
 import type { FinancialInboxMessage } from "./types";
 import { linkInboxChargeToExistingExpense, linkSuggestedInboxCharge } from "./workflow.server";
@@ -54,7 +56,9 @@ function requireCurrentCase(message: FinancialInboxMessage, original: PepperCase
   if (!latest?.rule || latest.action !== original.action || latest.targetId !== original.targetId
     || latest.installmentNumber !== original.installmentNumber || latest.barcode !== original.barcode
     || latest.amountCents !== original.amountCents || latest.dueDate !== original.dueDate
-    || latest.competence !== original.competence) throw new Error("PEPPER_CASE_CHANGED");
+    || latest.competence !== original.competence || latest.provisionedAmountCents !== original.provisionedAmountCents) {
+    throw new Error("PEPPER_CASE_CHANGED");
+  }
 }
 
 export async function executePepperInbox(message: FinancialInboxMessage, candidate: PepperCase, today: string) {
@@ -64,26 +68,42 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
   const lock = randomUUID();
   const record = stateRef(message.id);
   const reviewRef = settingsRef().collection("pepperReviews").doc(message.id);
-  const rule = await financialDbAdmin.runTransaction(async transaction => {
+  const { rule, amountReview } = await financialDbAdmin.runTransaction(async transaction => {
     const [job, settings, review] = await transaction.getAll(record, settingsRef(), reviewRef);
     const approved = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     if (settings.get("pepperExecutionEnabled") !== true
       || !approved.some(item => pepperRuleFingerprint(item) === fingerprint)) throw new Error("PEPPER_EXECUTION_DISABLED");
     if (Number(job.get("leaseUntil") ?? 0) > Date.now()) throw new Error("PEPPER_JOB_BUSY");
+    const reviewRequired = approvedRule.allocationReviewCenterIds || candidate.provisionedAmountCents !== undefined;
+    if (reviewRequired && (review.get("status") !== "answered"
+      || review.get("messageUpdatedAt") !== (candidate.checkpoint?.sourceUpdatedAt ?? message.updatedAt)
+      || review.get("ruleFingerprint") !== fingerprint || review.get("workspaceId") !== WORKSPACE_ID
+      || review.get("unitId") !== approvedRule.unitId)) {
+      throw new Error(approvedRule.allocationReviewCenterIds ? "PEPPER_ALLOCATION_REQUIRED" : "PEPPER_AMOUNT_CONFIRMATION_REQUIRED");
+    }
     let effectiveRule = approvedRule;
     if (approvedRule.allocationReviewCenterIds) {
-      if (review.get("status") !== "answered" || review.get("messageUpdatedAt") !== (candidate.checkpoint?.sourceUpdatedAt ?? message.updatedAt)
-        || review.get("ruleFingerprint") !== fingerprint || review.get("unitId") !== approvedRule.unitId) {
-        throw new Error("PEPPER_ALLOCATION_REQUIRED");
-      }
       const approvedAllocation = pepperReviewAnswerSchema.parse({ version: review.get("version"), apportionments: review.get("answer") });
       if (approvedAllocation.apportionments.some(row => !approvedRule.allocationReviewCenterIds!.includes(row.resultCenterId))) {
         throw new Error("PEPPER_ALLOCATION_OUTSIDE_RULE");
       }
       effectiveRule = { ...approvedRule, apportionments: approvedAllocation.apportionments };
     }
+    let amountReview = null;
+    if (candidate.provisionedAmountCents !== undefined) {
+      const answer = pepperAmountAnswerSchema.parse(review.get("amountAnswer"));
+      const preview = review.get("amount") as PepperAmountReview | undefined;
+      if (!approvedRule.amountReview || review.get("pendingField") !== "amount" || !preview
+        || !review.get("documentSha256") || pepperAmountDocument(message)?.sha256 !== review.get("documentSha256")
+        || answer.version !== review.get("version") || preview.billedCents !== candidate.amountCents
+        || !validPepperAmountAnswer(preview, answer, approvedRule)) throw new Error("PEPPER_AMOUNT_CONFIRMATION_REQUIRED");
+      amountReview = { preview, answer, allocations: [
+        { accountPlanId: approvedRule.amountReview.fixedAccountPlanId, amountCents: answer.fixedCents },
+        { accountPlanId: approvedRule.amountReview.variableAccountPlanId, amountCents: answer.variableCents },
+      ] };
+    }
     transaction.set(record, { lease: lock, leaseUntil: Date.now() + 180_000, ruleId: approvedRule.id, ruleFingerprint: fingerprint }, { merge: true });
-    return effectiveRule;
+    return { rule: effectiveRule, amountReview };
   });
 
   async function authorize(transaction: FirebaseFirestore.Transaction) {
@@ -100,14 +120,32 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
   let targetId = candidate.targetId;
   function linkGuard(action: "reconcile_forecast" | "create_expense" | "link_expense", state: "pending" | "provisioned", steps: string[]) {
     return {
+      ...(amountReview ? { supplierEntityId: rule.supplierEntityId } : {}),
       async assert(transaction: FirebaseFirestore.Transaction, current: FinancialInboxMessage, expense: Record<string, unknown>, id: string) {
         await authorize(transaction);
+        if (current.updatedAt !== message.updatedAt) throw new Error("PEPPER_CASE_CHANGED");
         requireCurrentCase(current, candidate, approvedRule!, today);
-        if (id !== targetId || !pepperExpenseMatches(expense, rule, candidate, state)) throw new Error("PEPPER_EXPENSE_CHANGED");
+        if (id !== targetId) throw new Error("PEPPER_EXPENSE_CHANGED");
+        if (amountReview) {
+          const [review, orders] = await Promise.all([transaction.get(reviewRef), transaction.get(financialDbAdmin
+            .collection("bankPaymentRequests").where("barcodeSnapshot.codeHash", "==", paymentBarcodeHash(candidate.barcode)).limit(1))]);
+          if (!orders.empty || review.get("status") !== "answered" || review.get("version") !== amountReview.answer.version
+            || !review.get("documentSha256") || pepperAmountDocument(current)?.sha256 !== review.get("documentSha256")
+            || review.get("ruleFingerprint") !== fingerprint || !current.classification.supplierName) {
+            throw new Error("PEPPER_AMOUNT_CONFIRMATION_REQUIRED");
+          }
+          const forecasts = await readPepperAmountForecasts(transaction, WORKSPACE_ID, candidate, rule,
+            current.classification.supplierName, today);
+          if (!samePepperAmountPreview(amountReview.preview, forecasts.preview)) throw new Error("PEPPER_AMOUNT_FORECAST_CHANGED");
+          applyPepperFutureAmounts(transaction, forecasts, amountReview.answer, message.id);
+        } else if (!pepperExpenseMatches(expense, rule, candidate, state)) {
+          throw new Error("PEPPER_EXPENSE_CHANGED");
+        }
       },
       checkpoint: (expenseId: string, linkedAt: string) => ({
         ruleFingerprint: fingerprint, action, expenseId, sourceUpdatedAt: message.updatedAt,
         linkedAt, barcodeHash: paymentBarcodeHash(candidate.barcode)!, confirmedSteps: steps,
+        ...(candidate.provisionedAmountCents === undefined ? {} : { provisionedAmountCents: candidate.provisionedAmountCents }),
       }),
     };
   }
@@ -121,14 +159,15 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
       barcode: candidate.barcode, supplierName, supplierTaxId: rule.supplierCnpj,
     };
     if (candidate.action === "reconcile_forecast" && targetId) {
-      const linked = await linkSuggestedInboxCharge(message.id, PEPPER_ACTOR, WORKSPACE_ID, undefined, targetId, confirmation,
-        linkGuard("reconcile_forecast", "provisioned", ["forecast_reconciled", "expense_linked"]));
+      const steps = ["forecast_reconciled", "expense_linked", ...(amountReview?.answer.futureFrom ? ["future_forecasts_adjusted"] : [])];
+      const linked = await linkSuggestedInboxCharge(message.id, PEPPER_ACTOR, WORKSPACE_ID, amountReview?.allocations,
+        targetId, confirmation, linkGuard("reconcile_forecast", "provisioned", steps));
       targetId = linked.expenseId;
       const actual = await expenseRef(targetId).get();
       if (!actual.exists || !pepperExpenseMatches(actual.data() ?? {}, rule, candidate, "pending")) {
         throw new Error("PEPPER_ACTUAL_UNCONFIRMED");
       }
-      confirmedSteps.push("forecast_reconciled", "expense_linked");
+      confirmedSteps.push(...steps);
     } else if (candidate.action === "create_expense") {
       const idempotencyKey = `pepper_${createHash("sha256").update(message.id).digest("hex")}`;
       const input = cliExpenseCreateSchema.parse({
@@ -169,13 +208,14 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
       barcode: candidate.barcode, beneficiaryDocument: rule.supplierCnpj,
     }, PEPPER_ACTOR, {
       kind: "pepper-preparation", expenseId: targetId, expectedMessageUpdatedAt: linked.updatedAt, case: candidate, rule, authorize,
+      confirmedAllocations: amountReview?.allocations,
       commit(transaction, orderId) {
         transaction.set(record, {
           confirmedSteps: [...confirmedSteps, "order_prepared"], orderId, outcome: "prepared",
           finishedAt: new Date().toISOString(),
         }, { merge: true });
         transaction.create(noticeCollection().doc(orderId), { pending: true, unitId: rule.unitId });
-        if (rule.allocationReviewCenterIds) transaction.update(reviewRef, { status: "prepared" });
+        if (rule.allocationReviewCenterIds || amountReview) transaction.update(reviewRef, { status: "prepared" });
       },
     });
     await publishPepperNotice(noticeCollection().doc(order.id)).catch(() => undefined);

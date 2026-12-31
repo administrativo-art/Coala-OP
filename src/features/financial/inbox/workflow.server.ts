@@ -645,6 +645,7 @@ export async function analyzeFinancialInboxMessage(
 type InboxLinkGuard = {
   assert: (transaction: FirebaseFirestore.Transaction, message: FinancialInboxMessage, target: Record<string, unknown>, targetId: string) => Promise<void>;
   checkpoint: (targetId: string, linkedAt: string) => NonNullable<FinancialInboxMessage["pepperLinkedCheckpoint"]>;
+  supplierEntityId?: string;
 };
 
 export async function linkSuggestedInboxCharge(
@@ -796,7 +797,7 @@ export async function linkSuggestedInboxCharge(
     });
     const actual = {
       ...copyExpenseClassification(provision),
-      ...(assertCurrent ? { unitId: provision.unitId, supplierId: provision.supplierId } : {}),
+      ...(assertCurrent ? { unitId: provision.unitId, supplierId: assertCurrent.supplierEntityId ?? provision.supplierId } : {}),
       ...(validatedAccountAllocations ? {
         accountPlan: validatedAccountAllocations[0]!.accountPlanId,
         accountId: validatedAccountAllocations[0]!.accountPlanId,
@@ -864,6 +865,7 @@ export async function linkSuggestedInboxCharge(
     transaction.set(financialDbAdmin.collection("financialObligations").doc(obligationId), {
       seriesKey: provision.provisionSeriesKey || null,
       competenceKey: classification.competence,
+      ...(assertCurrent?.supplierEntityId ? { workspaceId: expectedWorkspaceId, unitId: provision.unitId } : {}),
       sourceType: "financial_inbox",
       sourceId: id,
       supplierName: supplier || null,
