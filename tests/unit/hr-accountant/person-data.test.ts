@@ -68,6 +68,8 @@ test('CPF inválido, nome longo e estado civil fora da lista são recusados', ()
 test('não altera o cadastro fora da etapa, com ficha aprovada, com conta criada ou com correção aberta', () => {
   const change = { employeeName: 'Pessoa Corrigida' };
   refused(planAccountantPersonCorrection(process({ currentStage: 'document_review' }), change), 409);
+  refused(planAccountantPersonCorrection(process({ status: 'cancelled' }), change), 409);
+  refused(planAccountantPersonCorrection(process({ status: 'completed' }), change), 409);
   refused(planAccountantPersonCorrection(process({ accountantWorkflow: { registryDocument: { status: 'approved' } } }), change), 409);
   refused(planAccountantPersonCorrection(process({ collaboratorUserId: 'user-1' }), change), 409);
   refused(planAccountantPersonCorrection(process({ personProvisioning: { uid: 'user-1' } }), change), 409);

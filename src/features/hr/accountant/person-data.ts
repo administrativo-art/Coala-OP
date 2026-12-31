@@ -65,6 +65,9 @@ export function planAccountantPersonCorrection(
   now = Date.now(),
 ): Correction {
   const workflow = record(process.accountantWorkflow);
+  if (process.status === 'cancelled' || process.status === 'completed') {
+    return { ok: false, status: 409, error: 'A integração já foi encerrada. Os dados não podem mais mudar por aqui.' };
+  }
   // O e-mail em andamento leva o formulário antigo: nenhum dado muda até ele sair.
   if (accountantSendInProgress(workflow, now)) {
     return { ok: false, status: 409, error: 'O envio ao contador está em andamento. Aguarde terminar antes de corrigir.' };
