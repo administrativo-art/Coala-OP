@@ -16,6 +16,7 @@ export const PEPPER_ACTIONS = ["prepare_linked", "link_expense", "reconcile_fore
 export type PepperAction = typeof PEPPER_ACTIONS[number];
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,150}$/);
 const cnpj = z.string().regex(/^\d{14}$/).refine(value => CnpjValidator.validate(value).valid);
+const documentAliases = z.array(z.string().trim().min(2).max(40).regex(/^[\p{L} .]+$/u)).min(1).max(6);
 const ruleSchema = z.object({
   id,
   inboxApproval: z.object({
@@ -45,6 +46,16 @@ const ruleSchema = z.object({
     fixedAccountPlanId: id,
     variableAccountPlanId: id,
     maxDifferenceCents: z.number().int().positive().max(100_000_000),
+    documentComponents: z.object({
+      fixedAliases: documentAliases,
+      variableAliases: documentAliases,
+      additional: z.array(z.object({
+        accountPlanId: id,
+        label: z.string().trim().min(2).max(65),
+        aliases: documentAliases,
+        cents: z.number().int().positive().max(100_000_000),
+      }).strict()).max(6),
+    }).strict().optional(),
     identityAnchor: z.object({
       kind: z.enum(["unit_on_document", "contract_on_document", "payer_on_document"]),
       text: z.string().trim().min(8).max(120).regex(/^[\p{L}\p{N}][\p{L}\p{N} ._/-]+$/u),
@@ -65,9 +76,12 @@ const ruleSchema = z.object({
   && (rule.customerAccount !== null || Boolean(rule.amountReview?.identityAnchor))
   && (!rule.inboxApproval || Boolean(rule.amountReview) && !rule.amountReview?.fixedChangeEvidence
     && rule.operations.length === 1 && rule.operations[0] === "reconcile_forecast")
+  && (!rule.amountReview?.documentComponents || Boolean(rule.inboxApproval))
   && (!rule.amountReview || (!rule.allocationReviewCenterIds && rule.operations.includes("reconcile_forecast")
     && (rule.customerAccount !== null || rule.operations.length === 1)
-    && rule.amountReview.variableAccountPlanId !== rule.amountReview.fixedAccountPlanId))
+    && new Set([rule.amountReview.fixedAccountPlanId, rule.amountReview.variableAccountPlanId,
+      ...(rule.amountReview.documentComponents?.additional.map(item => item.accountPlanId) ?? [])]).size
+      === 2 + (rule.amountReview.documentComponents?.additional.length ?? 0)))
   && (!rule.allocationReviewCenterIds || (rule.apportionments.length === 0
     && rule.operations.length === 1 && rule.operations[0] === "create_expense"
     && new Set(rule.allocationReviewCenterIds).size === rule.allocationReviewCenterIds.length)));
@@ -113,12 +127,16 @@ export function pepperAmountDocument(message: FinancialInboxMessage) {
   const first = proven[0];
   const linkedVersions = first?.sourceType === "link" && first.sourceFingerprint
     ? storedInboxBoletoPdfs(message).filter(file => file.sourceType === "link" && file.sourceFingerprint === first.sourceFingerprint) : [];
-  if (linkedVersions.length > 1 && assessLinkedBoletoVersions(message, linkedVersions) !== "equivalent") return null;
+  if (linkedVersions.length > 1 && (linkedVersions.some(version => !files.includes(version))
+    || assessLinkedBoletoVersions(message, linkedVersions) !== "equivalent")) return null;
   const oneBoleto = proven.length === 1 || (linkedVersions.length > 1 && proven.every(file => linkedVersions.includes(file)));
   const deterministic = proven.length === 0 && files.length === 1 && !files[0]?.extractedHints && files[0]?.extractionStatus === "extracted";
   const file = oneBoleto ? first : deterministic ? files[0] : null;
   return file?.storagePath && file.sha256 ? { storagePath: file.storagePath, sha256: file.sha256,
-    text: file.extractedHints?.documentText ?? "", needsTextVerification: deterministic } : null;
+    text: file.extractedHints?.documentText ?? "", needsTextVerification: deterministic,
+    equivalents: linkedVersions.flatMap(version => version.sha256 !== file.sha256 && version.storagePath && version.sha256
+      ? [{ storagePath: version.storagePath, sha256: version.sha256, text: version.extractedHints?.documentText ?? "" }] : []),
+  } : null;
 }
 
 export function pepperEvidenceText(value: string) {

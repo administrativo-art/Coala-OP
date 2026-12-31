@@ -83,7 +83,10 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
     if (!pdf) throw new AppError({ code: "PEPPER_REVIEW_DOCUMENT_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Boleto indisponível para esta revisão." });
     return new NextResponse(new Uint8Array(pdf), { headers: { ...headers, "Content-Type": "application/pdf", "X-Content-Type-Options": "nosniff" } });
   }
-  return NextResponse.json({ reviews: await listPepperReviews(actor, request.headers.get("x-coala-pepper-review") === "amount-v1") }, { headers });
+  const contract = request.headers.get("x-coala-pepper-review");
+  return NextResponse.json({
+    reviews: await listPepperReviews(actor, contract === "amount-v1", request.headers.get("x-coala-pepper-documents") === "1"),
+  }, { headers });
 });
 
 export const POST = secureRoute({ contract: answerContract, enforcer: answerEnforcer }, async ({ security }) => {

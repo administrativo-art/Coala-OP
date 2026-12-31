@@ -14,6 +14,7 @@ export const dynamic = "force-dynamic";
 const inputSchema = z.object({
   provisionId: z.string().regex(/^[A-Za-z0-9_-]{1,150}$/),
   documentSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  replaceOpenReviewVersion: z.number().int().positive().optional(),
   rule: z.record(z.string(), z.unknown()),
 }).strict();
 const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,143}$/);
