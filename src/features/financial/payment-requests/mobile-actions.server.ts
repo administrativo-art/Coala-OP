@@ -11,7 +11,8 @@ import { assertMobileAppAttested } from "@/lib/security/mobile-app-attestation.s
 import { defineSecurityEnforcer } from "@/lib/security/enforcer";
 import { requireRouteUser } from "@/lib/security/route-access.server";
 import { WORKSPACE_ID } from "@/lib/workspace";
-import { canViewMobilePayments, mobileBoletoCnpj, mobilePaymentActions, toMobilePayment, type MobileExpenseContext, type MobilePaymentAction } from "./mobile-view";
+import { canAuthorizeAndSubmitMobileBoleto, canViewMobilePayments, mobileBoletoCnpj, mobilePaymentActions, toMobilePayment, type MobileExpenseContext, type MobilePaymentAction } from "./mobile-view";
+import { MobileBoletoSubmissionBlocked } from "./barcode-bank-preflight";
 import { authorizePaymentRequest, submitPaymentRequest } from "./service.server";
 import type { BankPaymentRequest } from "./types";
 import { loadPaymentRequestForAction } from "./workspace-scope.server";
@@ -36,7 +37,13 @@ export function mobilePaymentVersion(request: BankPaymentRequest) {
 /** The expense context is only for reading: the version never depends on it. */
 export function mobilePaymentDetail(request: BankPaymentRequest, actor: ServerUserContext, context?: MobileExpenseContext,
   names?: ReadonlyMap<string, string>) {
-  return { payment: toMobilePayment(request, context, names?.get(mobileBoletoCnpj(request) ?? "")), version: mobilePaymentVersion(request), actions: mobilePaymentActions(request, actor, { interConfigured: isInterConfigured(), today: today() }) };
+  const access = { interConfigured: isInterConfigured(), today: today() };
+  return {
+    payment: toMobilePayment(request, context, names?.get(mobileBoletoCnpj(request) ?? "")),
+    version: mobilePaymentVersion(request),
+    actions: mobilePaymentActions(request, actor, access),
+    canAuthorizeAndSubmitBoleto: canAuthorizeAndSubmitMobileBoleto(request, actor, access),
+  };
 }
 
 export function mobilePaymentEnforcer(id: string, operation: "read" | "bank-check" | "authorize" | "submit") {
@@ -80,11 +87,12 @@ export async function performMobilePaymentAction(operation: "authorize" | "submi
   const check = { expected, fingerprint: mobilePaymentVersion };
   try {
     const updated = operation === "submit"
-      ? await submitPaymentRequest(resource.id, paymentActor, undefined, undefined, { versionCheck: check })
+      ? await submitPaymentRequest(resource.id, paymentActor, undefined, undefined, { versionCheck: check, requireClearMobileBoleto: true })
       : await authorizePaymentRequest(resource.id, paymentActor, undefined, check);
     return mobilePaymentDetail(updated, actor);
   } catch (cause) {
     throw new AppError({ code: operation === "submit" ? "MOBILE_PAYMENT_SUBMISSION_FAILED" : "MOBILE_PAYMENT_AUTHORIZATION_CONFLICT",
-      kind: "CONFLICT", cause, safeMessage: "Não foi possível confirmar o resultado. Consulte a situação atual antes de qualquer nova tentativa." });
+      kind: "CONFLICT", cause, safeMessage: cause instanceof MobileBoletoSubmissionBlocked ? cause.message
+        : "Não foi possível confirmar o resultado. Consulte a situação atual antes de qualquer nova tentativa." });
   }
 }

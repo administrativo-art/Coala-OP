@@ -228,7 +228,9 @@ try {
   assert.ok(!linked.get("paymentRequestId"));
   assert.equal((await financialDbAdmin.collection("bankPaymentRequests").limit(3).get()).size, 1);
   await settings.update({ pepperExecutionEnabled: true });
-  assert.deepEqual(await resumePepperReview(second.id), { status: "prepared" });
+  const prepared = await resumePepperReview(second.id);
+  assert.deepEqual(prepared, { status: "prepared", paymentRequestId: (await source.get()).get("paymentRequestId") });
+  assert.equal(await resumePepperReview(second.id).then(result => result.status), "pending");
   assert.equal(modelCalls, 3);
   const execution = await financialDbAdmin.collection("financialSystemState").doc(`pepper-inbox_${second.id}`).get();
   assert.deepEqual(execution.get("confirmedSteps"), ["expense_registered", "allocation_registered", "expense_linked", "order_prepared"]);
@@ -238,6 +240,42 @@ try {
   assert.equal(actualOrder.get("status"), "awaiting_financial_authorization");
   assert.equal(actualOrder.get("interRequestId"), undefined);
   assert.equal((await runPepperInbox(now)).agentCalls, 0);
+
+  // The second lookup is simulated. Neither an existing entry nor a failed lookup can adopt or send an order.
+  const operatorOnMobile = { uid: "demo-finance", name: "Operador de teste", workspaceId };
+  await source.update({ rawSha256: createHash("sha256").update("eml sintetico").digest("hex") });
+  await authorizePaymentRequest(actualOrder.id, operatorOnMobile);
+  const versionedOrder = await actualOrder.ref.get();
+  const originalCheck = versionedOrder.get("duplicateCheck");
+  const originalAttempts = versionedOrder.get("submissionAttemptCount");
+  for (const found of [true, false]) {
+    const before = await actualOrder.ref.get();
+    let checked = false;
+    await assert.rejects(submitPaymentRequest(actualOrder.id, operatorOnMobile, undefined, undefined, {
+      requireClearMobileBoleto: true,
+      versionCheck: {
+        expected: mobilePaymentVersion({ ...before.data(), id: before.id } as import("../../src/features/financial/payment-requests/types").BankPaymentRequest),
+        fingerprint: mobilePaymentVersion,
+      },
+      lookupBoletoAtInter: async (code, strict) => {
+        assert.equal(code, before.get("barcodeSnapshot.code"));
+        assert.equal(strict, true);
+        checked = true;
+        if (!found) throw new Error("consulta inconclusiva simulada");
+        return [{ codigoTransacao: "existing-demo", statusPagamento: "AGENDADO", valorNominal: before.get("amount"),
+          cpfCnpjBeneficiario: before.get("barcodeSnapshot.beneficiaryDocument") }];
+      },
+    }), found ? /já tem um pagamento/ : /consulta final ao Inter/);
+    assert.equal(checked, true);
+    const restored = await actualOrder.ref.get();
+    assert.equal(restored.get("status"), "ready_to_submit");
+    assert.equal(restored.get("interRequestId"), undefined);
+    assert.equal(restored.get("submissionAttemptCount"), originalAttempts);
+    assert.deepEqual(restored.get("duplicateCheck"), originalCheck);
+  }
+  const mobileBlocked = await actualOrder.ref.collection("events")
+    .where("type", "==", "MOBILE_BOLETO_BANK_CHECK_BLOCKED_BEFORE_SUBMISSION").get();
+  assert.equal(mobileBlocked.size, 2);
 
   const forecastCents = 110_000;
   const forecastBarcode = syntheticBoleto(forecastCents, "6");
@@ -668,7 +706,9 @@ try {
       assert.equal((await future.get()).get("totalValue"), 1400);
       await settings.update({ pepperExecutionEnabled: true });
     }
-    assert.deepEqual(await resumePepperReview(toReview.id), { status: "prepared" });
+    const prepared = await resumePepperReview(toReview.id);
+    const preparedSource = await financialDbAdmin.collection("financialInboxMessages").doc(toReview.id).get();
+    assert.deepEqual(prepared, { status: "prepared", paymentRequestId: preparedSource.get("paymentRequestId") });
     assert.equal((await current.get()).get("status"), "reconciled");
     const actual = await financialDbAdmin.collection("expenses").doc(`inbox_${toReview.id}`).get();
     if (!changeFuture) {
