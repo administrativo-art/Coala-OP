@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { E2E_USER } from '../support/global-setup';
 
 const PROCESS_ID = 'onboarding-e2e-corrections';
+const ACCOUNTANT_PROCESS_ID = 'onboarding-e2e-accountant-return';
 const shots = process.env.E2E_SHOTS_DIR;
 
 test('RH marca um campo, devolve, a pessoa corrige e o RH confirma', async ({ page, browser }) => {
@@ -94,4 +95,89 @@ test('RH marca um campo, devolve, a pessoa corrige e o RH confirma', async ({ pa
   await expect(page.getByText('Pessoa reenviou: Chave PIX')).toHaveCount(0);
   await expect(page.getByText('Formulário e documentos enviados pela pessoa')).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/4-rh-historico.png`, fullPage: true });
+});
+
+test('RH devolve um documento na etapa do contador e o processo volta depois de aprovado', async ({ page }) => {
+  test.setTimeout(900_000);
+  const { assertFirestoreEmulatorSafety } = await import('../../helpers/firestore-emulator-safety.mjs');
+  assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
+  const { getApps, initializeApp } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+  const app = getApps().find(entry => entry.name === 'onboarding-corrections-e2e')
+    ?? initializeApp({ projectId: 'demo-coala-e2e' }, 'onboarding-corrections-e2e');
+  const reference = getFirestore(app, 'coala-rh').collection('onboardingProcesses').doc(ACCOUNTANT_PROCESS_ID);
+  const now = new Date().toISOString();
+  const file = (id: string, label: string, order: number) => ({
+    id, label, status: 'approved', required: true, order, fileUrl: '/favicon.ico', filePath: `synthetic/${id}.png`, receivedAt: now,
+  });
+  await reference.set({
+    workspaceId: 'coala', candidateName: 'Outra Pessoa Sintética', candidateEmail: 'outra@example.test',
+    employmentRelationshipType: 'clt', status: 'accountant_pending', currentStage: 'accountant',
+    createdAt: now, updatedAt: now, publicFormSubmittedAt: now, publicFormRevision: 1,
+    publicTokenClosedAt: now, publicToken: 'token-sintetico-contador-1234567890',
+    expectedAdmissionDate: '2030-01-15', monthlySalary: 1800,
+    asoWorkflow: { asoDocument: { status: 'approved', storagePath: 'synthetic/aso.pdf', mimeType: 'application/pdf' } },
+    accountantWorkflow: { status: 'form_generated', formData: { jobFunction: 'Atendente sintético' } },
+    publicFormAnswers: {
+      fullName: 'Outra Pessoa Sintética', cpf: '000.000.000-00', maritalStatus: 'Solteiro(a)',
+      identityDocumentType: 'identity', hasCnh: 'no', ctpsNumber: '1234567', ctpsSeries: '0001', children: [],
+    },
+    documents: [file('identity_document', 'Documento de identidade', 1), file('pis', 'PIS / NIS', 2)],
+  });
+
+  // Máquina carregada: não recarrega o login se a entrada anterior já tiver chegado ao painel.
+  await expect(async () => {
+    if (!page.url().includes('/dashboard')) {
+      await page.goto('/login', { waitUntil: 'load' });
+      await page.getByLabel('E-mail').fill(E2E_USER.email, { timeout: 30_000 });
+      await page.getByLabel('Senha').fill(E2E_USER.password);
+      await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+    }
+    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 150_000 });
+  }).toPass({ timeout: 420_000 });
+  await page.goto(`/dashboard/hr/recruitment/integration?process=${ACCOUNTANT_PROCESS_ID}`, { waitUntil: 'domcontentloaded' });
+
+  const tabs = page.getByRole('navigation', { name: 'Etapas do envio para a contabilidade' });
+  await expect(async () => {
+    const retry = page.getByRole('button', { name: 'Tentar novamente' });
+    if (await retry.isVisible()) await retry.click();
+    await expect(tabs).toBeVisible({ timeout: 30_000 });
+  }).toPass({ timeout: 300_000 });
+  const timeline = page.getByRole('navigation', { name: 'Etapas da integração' });
+  await expect(timeline.getByRole('button', { name: 'Contador' })).toHaveAttribute('aria-current', 'step');
+
+  await page.getByRole('button', { name: 'Ver dados' }).click();
+  await expect(page.getByText('Clique no dado que estiver errado para corrigir.')).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/5-contador-dados.png`, fullPage: true });
+  await page.getByRole('button', { name: 'PIS / NIS', exact: true }).click();
+  await page.getByRole('button', { name: 'Este documento está errado' }).click();
+  await page.getByRole('button', { name: 'Documento ilegível ou cortado' }).click();
+  if (shots) await page.screenshot({ path: `${shots}/6-contador-devolver.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Devolver e avisar a pessoa' }).click();
+
+  await expect.poll(async () => (await reference.get()).get('currentStage'), { timeout: 60_000 }).toBe('document_review');
+  const returned = (await reference.get()).data()!;
+  const returnedPis = returned.documents.find((entry: { id: string }) => entry.id === 'pis');
+  expect(returnedPis.status).toBe('rejected');
+  expect(returned.documentResubmissionIds).toEqual(['pis']);
+  expect(returned.accountantWorkflow.formData.jobFunction).toBe('Atendente sintético');
+
+  // Reenvio da pessoa simulado: o envio real de arquivo depende do Storage, fora deste emulador.
+  await reference.update({
+    documents: returned.documents.map((entry: { id: string }) => entry.id === 'pis' ? { ...entry, status: 'received' } : entry),
+    publicTokenClosedAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const pis = page.getByRole('button', { name: /PIS \/ NIS \* Enviado/ });
+  await expect(async () => {
+    const retry = page.getByRole('button', { name: 'Tentar novamente' });
+    if (await retry.isVisible()) await retry.click();
+    await expect(pis).toBeVisible({ timeout: 30_000 });
+  }).toPass({ timeout: 300_000 });
+  await pis.click();
+  await page.getByRole('button', { name: 'Aprovar documento' }).click();
+
+  await expect.poll(async () => (await reference.get()).get('currentStage'), { timeout: 60_000 }).toBe('accountant');
+  await expect(tabs).toBeVisible({ timeout: 60_000 });
+  expect((await reference.get()).get('accountantWorkflow.formData.jobFunction')).toBe('Atendente sintético');
 });

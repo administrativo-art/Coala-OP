@@ -11,6 +11,8 @@ import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { getStorage } from 'firebase-admin/storage';
 
+import { AccountantPackageFileError, buildAccountantPackagePdf } from '@/features/hr/accountant/package-pdf.server';
+import { accountantPackageSources } from '@/features/hr/accountant/package-sources';
 import { accountantAdmissionEmailContent, renderAccountantAdmissionEmail } from '@/features/hr/accountant/emails';
 import {
   prepareAccountantRegistryUpload,
@@ -141,7 +143,7 @@ const updateEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext,
 const readEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, undefined, FirebaseFirestore.DocumentSnapshot>(readContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.view').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined, ...processScope });
 const actionEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, undefined, FirebaseFirestore.DocumentSnapshot>(actionContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.manage').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined, ...processScope });
 
-export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer }, async ({ request, routeContext: context, security: { resource: snapshot } }) => {
+export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer }, async ({ request, routeContext: context, security: { actor: access, resource: snapshot } }) => {
   const { id } = await context.params;
   if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
   const process = snapshot.data() ?? {}; const workflow = record(process.accountantWorkflow);
@@ -150,6 +152,34 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
     const form = await latestForm(id, workflow);
     if (!form) return NextResponse.json({ error: 'Formulário do contador não encontrado.' }, { status: 404 });
     return fileResponse(text(form.storagePath, 1500), text(form.fileName, 300) || 'formulario-contador.pdf', 'application/pdf');
+  }
+  if (asset === 'package') {
+    // O pacote leva o ASO junto: quem não pode abrir o ASO não monta o PDF.
+    if (!hasFormalizationPermission(access.permissions, 'aso.view', access.isDefaultAdmin)) {
+      return NextResponse.json({ error: 'Sem permissão para abrir o ASO, que faz parte do pacote.' }, { status: 403 });
+    }
+    const form = await latestForm(id, workflow);
+    const aso = record(record(process.asoWorkflow).asoDocument);
+    if (!form || workflow.latestFormRequiresRegeneration === true) return NextResponse.json({ error: 'Gere o formulário atualizado antes de montar o PDF.' }, { status: 409 });
+    if (!text(aso.storagePath, 1500) || text(aso.status) !== 'approved') return NextResponse.json({ error: 'O ASO ainda não foi aprovado.' }, { status: 409 });
+    const documents = Array.isArray(process.documents) ? process.documents as OnboardingDocument[] : [];
+    const selectedDocumentIds = (request.nextUrl.searchParams.get('ids') ?? '').split(',').map((value) => text(value, 180)).filter(Boolean).slice(0, 120);
+    const candidateDocuments = candidateDocumentsForAccountant(documents, selectedDocumentIds, process.publicFormAnswers);
+    await Promise.all(candidateDocuments.map(document => assertOnboardingAttachmentScope(id, process, document, firebaseClientConfig.storageBucket)));
+    const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
+    const sources = accountantPackageSources({ formStoragePath: form.storagePath, aso, documents: candidateDocuments });
+    const files = await Promise.all(sources.map(async (source) => {
+      const [bytes] = await bucket.file(source.storagePath).download();
+      return { label: source.label, mimeType: source.mimeType, bytes };
+    }));
+    if (files.reduce((total, file) => total + file.bytes.length, 0) > MAX_EMAIL_ATTACHMENTS_BYTES) return NextResponse.json({ error: 'Os arquivos ultrapassam 35 MB. Abra um por vez.' }, { status: 413 });
+    try {
+      const merged = await buildAccountantPackagePdf(files);
+      return new NextResponse(new Uint8Array(merged), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="pacote-admissional.pdf"`, 'Cache-Control': 'private, no-store' } });
+    } catch (error) {
+      if (error instanceof AccountantPackageFileError) return NextResponse.json({ error: error.message }, { status: 422 });
+      throw error;
+    }
   }
   if (asset === 'registry') {
     const registry = record(workflow.registryDocument);
@@ -410,11 +440,7 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
     const candidateDocuments = candidateDocumentsForAccountant(documents, selectedDocumentIds, process.publicFormAnswers);
     await Promise.all(candidateDocuments.map(document => assertOnboardingAttachmentScope(id, process, document, firebaseClientConfig.storageBucket)));
     const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
-    const sourceFiles = [
-      { label: 'Formulário de admissão para a contabilidade', storagePath: text(form.storagePath, 1500), mimeType: 'application/pdf' },
-      { label: 'ASO admissional finalizado', storagePath: text(aso.storagePath, 1500), mimeType: text(aso.mimeType, 100) || 'application/pdf' },
-      ...candidateDocuments.map((document) => ({ label: document.label, storagePath: text(document.filePath, 1500), mimeType: '' })),
-    ];
+    const sourceFiles = accountantPackageSources({ formStoragePath: form.storagePath, aso, documents: candidateDocuments });
     const attachments = await Promise.all(sourceFiles.map(async (source, index) => {
       const file = bucket.file(source.storagePath); const [[contents], [metadata]] = await Promise.all([file.download(), file.getMetadata()]);
       const mimeType = source.mimeType || String(metadata.contentType || 'application/octet-stream');

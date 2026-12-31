@@ -50,6 +50,8 @@ import { processSubjectRef } from '@/features/privacy/onboarding-person';
 import { onboardingActionRequiresSameVersion } from '@/lib/hr/onboarding-mutation-guard';
 import { redactOnboardingProcess } from '@/features/hr/onboarding/process-redaction.server';
 import { planOnboardingDocumentReturn } from '@/lib/hr/onboarding-document-return';
+import { hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
+import { planAccountantDocumentReturn } from '@/features/hr/accountant/document-return';
 import { sendOnboardingDocumentReturnEmail, sendOnboardingLinkEmail } from '@/lib/email/onboarding-document-return';
 import { onboardingDraftFileIds, readOnboardingDraft } from '@/lib/hr/onboarding-public-draft.server';
 import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
@@ -165,6 +167,7 @@ const patchEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown,
       || parsedBody.data.action === 'correct_document_field'
       || parsedBody.data.action === 'mark_field_correction'
       || parsedBody.data.action === 'clear_field_correction'
+      || parsedBody.data.action === 'return_accountant_document'
       ? 'documents.review'
       : 'onboarding.manage';
     const actor = await assertFormalizationAccess(request, requiredPermission).catch((cause) => {
@@ -1068,6 +1071,39 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
       publicTokenReopenedAt: now,
       publicTokenReopenedBy: access.decoded.uid,
     });
+  } else if (action === 'return_accountant_document') {
+    // Reprova e já manda a pessoa reenviar: exige conferir documentos e conduzir a integração.
+    if (!hasFormalizationPermission(access.permissions, 'onboarding.manage', access.isDefaultAdmin)) {
+      return jsonError('Sem permissão para devolver documentos à pessoa.', 403);
+    }
+    const returned = planAccountantDocumentReturn(process, {
+      documentId: asString(body.documentId) ?? '',
+      reason: asString(body.reason) ?? '',
+      personNote: (asString(body.personNote) ?? '').slice(0, 500),
+      now,
+    });
+    if (!returned.ok) return jsonError(returned.error, returned.status);
+    const plan = planOnboardingDocumentReturn(
+      { ...process, currentStage: 'document_review', documents: returned.documents },
+      () => randomBytes(32).toString('base64url'),
+      new Date(now),
+    );
+    if (!plan) return jsonError('Não há documentos para devolver.', 409);
+    if (asRecord(process.identityCorrection).status === 'authorized' && !isOnboardingDocumentResubmission(process)
+      && !process.publicTokenClosedAt && !onboardingPublicLinkExpired(process)) {
+      return jsonError('Conclua a correção de nome/CPF pelo link já liberado antes de devolver o documento.', 409);
+    }
+    returnItems = plan.items;
+    Object.assign(update, returned.stage, plan.update, {
+      documents: returned.documents,
+      accountantWorkflow: returned.accountantWorkflow,
+      accountantTokenHash: null,
+      accountantTokenExpiresAt: null,
+      publicTokenClosedAt: null,
+      publicTokenClosedReason: null,
+      publicTokenReopenedAt: now,
+      publicTokenReopenedBy: access.decoded.uid,
+    });
   } else if (action === 'allow_identity_correction') {
     if (onboardingResubmissionOpen(process)) {
       return jsonError('Conclua o reenvio de documentos antes de liberar a correção de nome/CPF.', 409);
@@ -1555,7 +1591,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
         at: now,
       });
     }
-    if (action === 'allow_document_resubmission') {
+    if (action === 'allow_document_resubmission' || action === 'return_accountant_document') {
       tx.create(ref.collection('audit').doc(), {
         action: 'DOCUMENT_RESUBMISSION_AUTHORIZED',
         actorId: access.decoded.uid,
@@ -1585,7 +1621,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     if (action === 'cancel') tx.set(ref.collection('audit').doc(), { action: 'ADMISSION_DOCUMENT_DISCARD_REQUESTED', actorId: access.decoded.uid, actorKeys: [subjectKey({ namespace: 'main.users', id: access.decoded.uid })], at: now });
   });
   if (action === 'cancel') await discardCancelledOnboardingDocuments(id, access.decoded.uid, (process) => assertOnboardingMutationScope(access, process));
-  if (action === 'allow_document_resubmission') {
+  if (action === 'allow_document_resubmission' || action === 'return_accountant_document') {
     const subject = processSubjectRef({ ...process, id });
     const email = await sendOnboardingDocumentReturnEmail({
       onboardingId: id,
