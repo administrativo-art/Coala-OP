@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **676**
-- Totalmente contratados: **676**
+- Arquivos de rota: **677**
+- Totalmente contratados: **677**
 - Legados congelados: **0**
 - Exceções temporárias: **0**
 - Violações: **0**
@@ -347,6 +347,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/inbox/[id]/files/[fileId]/naming` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inbox/[id]/files/[fileId]/naming/route.ts](../../src/app/api/financial/inbox/[id]/files/[fileId]/naming/route.ts) |
 | `/api/financial/inbox/[id]/link` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inbox/[id]/link/route.ts](../../src/app/api/financial/inbox/[id]/link/route.ts) |
 | `/api/financial/inbox/[id]/payment` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inbox/[id]/payment/route.ts](../../src/app/api/financial/inbox/[id]/payment/route.ts) |
+| `/api/financial/inbox/[id]/pepper-review` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inbox/[id]/pepper-review/route.ts](../../src/app/api/financial/inbox/[id]/pepper-review/route.ts) |
 | `/api/financial/inbox/[id]/pix-payment` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inbox/[id]/pix-payment/route.ts](../../src/app/api/financial/inbox/[id]/pix-payment/route.ts) |
 | `/api/financial/inbox/[id]/restore` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inbox/[id]/restore/route.ts](../../src/app/api/financial/inbox/[id]/restore/route.ts) |
 | `/api/financial/inbox/bulk-review` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inbox/bulk-review/route.ts](../../src/app/api/financial/inbox/bulk-review/route.ts) |

@@ -8,7 +8,7 @@ import { decideWithPepper } from "./pepper-agent.server";
 import { executePepperInbox, retryPepperNotices } from "./pepper-execution.server";
 import { findPepperReview, openPepperAllocationReview, openPepperAmountReview } from "./pepper-review.server";
 import { notifyPepperReview } from "./pepper-notification.server";
-import { PEPPER_ACTOR, PEPPER_EFFORT, PEPPER_MODEL, pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperRuleFingerprint, pepperRulesSchema } from "./pepper-policy";
+import { canExecutePepperRule, PEPPER_ACTOR, PEPPER_EFFORT, PEPPER_MODEL, pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperRuleFingerprint, pepperRulesSchema } from "./pepper-policy";
 import type { FinancialInboxMessage } from "./types";
 
 const SCAN_LIMIT = 90;
@@ -29,8 +29,10 @@ export async function runPepperInbox(now = new Date()) {
   if (!today) throw new Error("PEPPER_INVALID_DATE");
   const config = await financialDbAdmin.collection("financialInboxSettings").doc(WORKSPACE_ID).get();
   const rules = pepperRulesSchema.parse(config.get("pepperPreparationRules") ?? []);
-  const execute = config.get("pepperExecutionEnabled") === true;
-  if (execute) await retryPepperNotices();
+  const globalEnabled = config.get("pepperExecutionEnabled") === true;
+  const executionConfigured = globalEnabled || rules.some(rule => rule.inboxApproval
+    && today >= rule.validFrom && today <= rule.validUntil);
+  if (globalEnabled) await retryPepperNotices();
   const windowStart = new Date(now.getTime() - SCAN_WINDOW_MS).toISOString();
   const cursorRef = financialDbAdmin.collection("financialSystemState").doc(`pepper-scan_${WORKSPACE_ID}`);
   const position = (await cursorRef.get()).get("position");
@@ -44,10 +46,11 @@ export async function runPepperInbox(now = new Date()) {
     const message = { ...doc.data(), id: doc.id } as FinancialInboxMessage;
     const candidate = pepperCase(message, today, rules);
     if (!candidate) return [];
+    const execute = candidate.rule !== null && canExecutePepperRule(globalEnabled, candidate.rule, message.id);
     const ref = financialDbAdmin.collection("financialSystemState").doc(`pepper-review-outcome_${doc.id}`);
     const fingerprint = createHash("sha256")
       .update(JSON.stringify([PEPPER_MODEL, PEPPER_EFFORT, execute, message.updatedAt, candidate])).digest("hex");
-    return [{ id: doc.id, message, candidate, ref, fingerprint }];
+    return [{ id: doc.id, message, candidate, execute, ref, fingerprint }];
   });
   const previous = candidates.length ? await financialDbAdmin.getAll(...candidates.map(item => item.ref), {
     fieldMask: ["fingerprint"],
@@ -58,7 +61,7 @@ export async function runPepperInbox(now = new Date()) {
   let agentCalls = 0;
   let agentLimitReached = false;
   let firstSkipped: string | undefined;
-  for (const { id, message, candidate, ref, fingerprint } of actionable) {
+  for (const { id, message, candidate, execute, ref, fingerprint } of actionable) {
     if (!candidate.rule) {
       results.push({ inboxId: id, action: candidate.action, outcome: "pending", ruleId: null, model: null,
         reason: candidate.provisionedAmountCents === undefined ? "missing_rule" : "amount_rule_required" });
@@ -115,7 +118,7 @@ export async function runPepperInbox(now = new Date()) {
     await cursorRef.set({ position: null });
   }
   const result = {
-    runId: randomUUID(), mode: execute ? "execution" : "simulation", actorId: PEPPER_ACTOR.uid, effort: PEPPER_EFFORT, at: now.toISOString(),
+    runId: randomUUID(), mode: executionConfigured ? "execution" : "simulation", actorId: PEPPER_ACTOR.uid, effort: PEPPER_EFFORT, at: now.toISOString(),
     scanned: messages.size, eligible: candidates.length, agentCalls, prepared: results.filter(item => item.outcome === "prepared").length, results,
     scanLimitReached: messages.size === SCAN_LIMIT, agentLimitReached,
   } as const;
@@ -136,14 +139,15 @@ async function reviewReady(message: FinancialInboxMessage, candidate: NonNullabl
 
 export async function resumePepperReview(messageId: string) {
   const settings = await financialDbAdmin.collection("financialInboxSettings").doc(WORKSPACE_ID).get();
-  if (settings.get("pepperExecutionEnabled") !== true) return { status: "pending" as const };
   const snapshot = await financialDbAdmin.collection("financialInboxMessages").doc(messageId).get();
   const today = financialDateKey(new Date());
   if (!snapshot.exists || snapshot.get("workspaceId") !== WORKSPACE_ID || !today) return { status: "pending" as const };
   const message = { ...snapshot.data(), id: snapshot.id } as FinancialInboxMessage;
   const rules = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
   const candidate = pepperCase(message, today, rules);
-  if (!candidate?.rule) return { status: "pending" as const };
+  if (!candidate?.rule || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, candidate.rule, messageId)) {
+    return { status: "pending" as const };
+  }
   const kind = candidate.provisionedAmountCents !== undefined ? "amount"
     : candidate.rule.allocationReviewCenterIds ? "allocation" : null;
   if (!kind || !await reviewReady(message, candidate, true, today, kind)) return { status: "pending" as const };

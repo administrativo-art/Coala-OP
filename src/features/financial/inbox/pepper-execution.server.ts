@@ -9,7 +9,7 @@ import { cliExpenseCreateSchema } from "../expenses/cli-create-contract";
 import { paymentBarcodeHash } from "./document-identity";
 import { createInboxBarcodePaymentRequest } from "../payment-requests/service.server";
 import type { ConfirmedInboxDocumentInput } from "./confirmed-document";
-import { PEPPER_ACTOR, pepperAmountDocument, pepperCase, pepperExpenseMatches, pepperRuleFingerprint, pepperRulesSchema, type PepperCase, type PepperRule } from "./pepper-policy";
+import { canExecutePepperRule, PEPPER_ACTOR, pepperAmountDocument, pepperCase, pepperExpenseMatches, pepperRuleFingerprint, pepperRulesSchema, type PepperCase, type PepperRule } from "./pepper-policy";
 import { notifyPepperInterPayment } from "./pepper-notification.server";
 import { pepperAmountAnswerSchema, pepperReviewAnswerSchema } from "./pepper-review-contract";
 import { applyPepperFutureAmounts, readPepperAmountForecasts, samePepperAmountPreview, validPepperAmountAnswer,
@@ -25,7 +25,7 @@ const noticeCollection = () => settingsRef().collection("pepperNotices");
 const expenseRef = (id: string) => financialDbAdmin.collection("expenses").doc(id);
 const entityRef = (id: string) => dbAdmin.collection("entities").doc(id);
 
-async function assertEntities(rule: PepperRule) {
+export async function assertPepperEntities(rule: PepperRule) {
   const [supplier, payer] = await dbAdmin.getAll(entityRef(rule.supplierEntityId), entityRef(rule.payer.entityId));
   for (const [entity, expected] of [[supplier, rule.supplierCnpj], [payer, rule.payer.cnpj]] as const) {
     if (!entity.exists || entity.get("status") === "inactive" || entity.get("active") === false
@@ -71,7 +71,7 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
   const { rule, amountReview } = await financialDbAdmin.runTransaction(async transaction => {
     const [job, settings, review] = await transaction.getAll(record, settingsRef(), reviewRef);
     const approved = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
-    if (settings.get("pepperExecutionEnabled") !== true
+    if (!canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id)
       || !approved.some(item => pepperRuleFingerprint(item) === fingerprint)) throw new Error("PEPPER_EXECUTION_DISABLED");
     if (Number(job.get("leaseUntil") ?? 0) > Date.now()) throw new Error("PEPPER_JOB_BUSY");
     const reviewRequired = approvedRule.allocationReviewCenterIds || candidate.provisionedAmountCents !== undefined;
@@ -112,7 +112,7 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
     const approved = pepperRulesSchema.parse(settings.get("pepperPreparationRules") ?? []);
     if (lease.get("lease") !== lock || Number(lease.get("leaseUntil") ?? 0) <= Date.now()
       || lease.get("ruleFingerprint") !== fingerprint
-      || settings.get("pepperExecutionEnabled") !== true) {
+      || !canExecutePepperRule(settings.get("pepperExecutionEnabled") === true, approvedRule, message.id)) {
       throw new Error("PEPPER_EXECUTION_DISABLED");
     }
     if (!source.exists || source.get("workspaceId") !== WORKSPACE_ID) throw new Error("PEPPER_CASE_CHANGED");
@@ -158,7 +158,7 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
   try {
     requireCurrentCase(await getFinancialInboxMessage(message.id), candidate, approvedRule, today);
     await assertNoOrder(candidate);
-    const supplierName = await assertEntities(rule);
+    const supplierName = await assertPepperEntities(rule);
     const confirmation: ConfirmedInboxDocumentInput = {
       amountCents: candidate.amountCents, dueDate: candidate.dueDate, competence: candidate.competence,
       barcode: candidate.barcode, supplierName, supplierTaxId: rule.supplierCnpj,

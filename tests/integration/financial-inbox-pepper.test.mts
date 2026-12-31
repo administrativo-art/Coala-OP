@@ -31,6 +31,7 @@ const { answerPepperReview, listPepperReviews, openPepperAllocationReview, openP
 const { classifyFinancialEmail, normalizedBankSlipLine } = await import("../../src/features/financial/inbox/parser");
 const { chooseProvisionSuggestion } = await import("../../src/features/financial/inbox/provision-suggestions");
 const { itemizedPepperFixedAmountMatches } = await import("../../src/features/financial/inbox/pepper-amount-review.server");
+const { approvePepperAmountReview } = await import("../../src/features/financial/inbox/pepper-review-approval.server");
 const { authorizePaymentRequest, submitPaymentRequest } = await import("../../src/features/financial/payment-requests/service.server");
 const { mobilePaymentVersion } = await import("../../src/features/financial/payment-requests/mobile-actions.server");
 const now = new Date();
@@ -323,7 +324,10 @@ try {
   const billedCents = 152_110;
   const fixedCents = 55_000;
   const varianceIdentity = { supplierTaxId: supplierCnpj, customerAccount: null, serviceNumbers: [] };
-  await financialDbAdmin.collection("accounts").doc("energy_account").set({ workspaceId, name: "Energia", active: true, isGroup: false });
+  await Promise.all([
+    financialDbAdmin.collection("accounts").doc("energy_account").set({ workspaceId, name: "Energia", active: true, isGroup: false }),
+    financialDbAdmin.collection("accounts").doc("condo_account").set({ workspaceId, name: "Condomínio", active: true, isGroup: false }),
+  ]);
   for (const changeFuture of [false, true]) {
     const suffix = changeFuture ? "recurring" : "monthly";
     const seriesKey = `synthetic-condominium:${suffix}`;
@@ -340,7 +344,7 @@ try {
     const sha = (file: Buffer) => createHash("sha256").update(file).digest("hex");
     const bucket = getStorage(adminApp).bucket("demo-coala-pepper.appspot.com");
     const [amountRule] = pepperRulesSchema.parse([{ ...forecastRule, customerAccount: null,
-      maxAmountCents: 170_000, amountReview: { seriesKey, fixedAccountPlanId: "demo_account",
+      maxAmountCents: 170_000, amountReview: { seriesKey, fixedAccountPlanId: "condo_account",
         variableAccountPlanId: "energy_account", maxDifferenceCents: 10_000,
         identityAnchor: { kind: "unit_on_document", text: "Quiosque Sintetico A12" },
         ...(changeFuture ? { fixedChangeEvidence: { reference: "AVISO-01", competence: futureMonth,
@@ -355,7 +359,7 @@ try {
       totalValue: total / 100, accountPlan: "demo_account", billingIdentity: varianceIdentity,
       provisionSeriesKey: seriesKey, provisionType: "forecast", status: "provisioned", description: "Condomínio e energia de teste",
       provisionCompetence: month, competenceMonth: month, dueDate: date, hasAccountAllocations: true,
-      accountAllocations: [{ accountPlanId: "demo_account", accountPlanName: "Condomínio", amount: fixedCents / 100 },
+      accountAllocations: [{ accountPlanId: "condo_account", accountPlanName: "Condomínio", amount: fixedCents / 100 },
         { accountPlanId: "energy_account", accountPlanName: "Energia", amount: (total - fixedCents) / 100 }],
       installments: [{ number: 1, status: "provisioned", value: total / 100 }],
     });
@@ -393,8 +397,29 @@ try {
     const simulation = await runPepperInbox(now);
     assert.equal(simulation.results.find(item => item.inboxId === toReview.id)?.reason, "amount_confirmation_required");
     assert.equal((await settings.collection("pepperReviews").doc(toReview.id).get()).exists, false);
-    await settings.update({ pepperExecutionEnabled: true });
-    const candidate = pepperCase(toReview, today, [amountRule]);
+    let activeRules = [amountRule];
+    if (changeFuture) {
+      await settings.update({ pepperExecutionEnabled: true });
+    } else {
+      const expected = { provisionId: current.id, documentSha256: sha(pdfBytes) };
+      const approvalInput = { ...amountRule, maxAmountCents: billedCents };
+      await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
+        { ...expected, documentSha256: "b".repeat(64) }, approvalInput), /identidade da cobrança/);
+      assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput),
+        { status: "open", id: toReview.id });
+      assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput),
+        { status: "open", id: toReview.id });
+      const configured = await settings.get();
+      assert.equal(configured.get("pepperExecutionEnabled"), false);
+      activeRules = pepperRulesSchema.parse(configured.get("pepperPreparationRules"));
+      const scopedRule = activeRules.find(item => item.inboxApproval?.messageId === toReview.id);
+      assert.ok(scopedRule);
+      assert.equal(pepperCase({ ...toReview, id: "other_charge" }, today, [scopedRule])?.rule ?? null, null);
+      assert.equal(pepperCase({ ...toReview, provisionSuggestion: { ...suggestion, provisionExpenseId: "other_forecast" } },
+        today, activeRules), null);
+      assert.equal((await settings.collection("events").where("type", "==", "PEPPER_INBOX_AMOUNT_RULE_APPROVED").get()).size, 1);
+    }
+    const candidate = pepperCase(toReview, today, activeRules);
     assert.ok(candidate?.rule);
     await assert.rejects(executePepperInbox(toReview, candidate, today), /PEPPER_AMOUNT_CONFIRMATION_REQUIRED/);
     await runPepperInbox(now);

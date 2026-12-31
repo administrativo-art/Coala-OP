@@ -45,6 +45,8 @@ O conteúdo do push é genérico e o detalhe aparece após login e nova verifica
 
 A simulação inicial verifica os motivos e o que Pepper executaria depois da resposta. A resolução móvel exige a tela, contratos e teste de ponta a ponta separados do horário da rotina.
 
+A aprovação individual de uma revisão de valor mantém os demais casos sob a configuração geral. O piloto exige a provisão existente, o PDF arquivado com identidade demonstrável e os dois componentes da apropriação. O administrador valida a regra da cobrança. A pessoa habilitada confirma a composição e, se aplicável, o alcance futuro com evidência de vigência. Pepper retoma o mesmo item para conciliar e preparar a solicitação para o Financeiro.
+
 ## Catálogo proposto de atuação
 
 Catálogo para avaliação em simulação, originado pela revisão de um boleto recorrente que agrupava uma tarifa fixa e um consumo variável. A Caixa reconheceu uma previsão provável, mas a diferença de valor impediu a entrada do caso na rotina. O fluxo publicado de conciliação automática exige valor exato e confiança alta para a previsão. A candidata do primeiro piloto registra a divergência na execução de teste e exige confirmação da composição antes do preparo.
