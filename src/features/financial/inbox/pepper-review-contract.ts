@@ -21,6 +21,7 @@ export const pepperAmountAnswerSchema = z.object({
   version: z.number().int().positive(),
   fixedCents: positiveCents,
   variableCents: positiveCents,
+  documentComponentsConfirmed: z.literal(true).optional(),
   futureFrom: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).nullish(),
   futureEvidence: z.enum(["itemized_bill", "contract_or_notice"]).nullish(),
   identityEvidence: z.enum(["unit_on_document", "contract_on_document", "payer_on_document"]).nullish(),
