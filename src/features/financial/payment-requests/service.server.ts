@@ -71,7 +71,7 @@ import {
   localRequestDuplicateCheck,
   sourceAndFingerprintDuplicateCheck,
 } from "./inbox-deduplication";
-import { barcodeBankPreflight } from "./barcode-bank-preflight";
+import { barcodeBankPreflight, MobileBoletoSubmissionBlocked, requireClearMobileBoletoPreflight } from "./barcode-bank-preflight";
 import {
   enqueueExpenseBoletoInboxProjection,
   projectExpenseBoletoInboxAfterCommit,
@@ -1661,11 +1661,13 @@ export async function submitPaymentRequest(
   actor: PaymentActor | "system",
   onReserved?: () => Promise<void>,
   sendPix: typeof submitInterPix = submitInterPix,
-  options: { receiptVerified?: true; readSalaryReplacementBank?: typeof getInterPixStatus; versionCheck?: PaymentVersionCheck } = {},
+  options: { receiptVerified?: true; readSalaryReplacementBank?: typeof getInterPixStatus; versionCheck?: PaymentVersionCheck;
+    requireClearMobileBoleto?: true; lookupBoletoAtInter?: typeof findInterBarcodePaymentsByCode } = {},
 ) {
   const requestRef = paymentRequestRef(id);
   const preflightRequest = await getPaymentRequest(id);
   assertPaymentVersion(preflightRequest, options.versionCheck);
+  const requireClearBoleto = options.requireClearMobileBoleto === true && preflightRequest.paymentRail === "barcode";
   const purchaseSource = preflightRequest.sourceType === "expense_supplier_pix" && preflightRequest.purchasePixSource
     ? await loadPurchasePixSource(preflightRequest.purchasePixSource.purchaseOrderId) : null;
   let supplierPixDocument: string | null = null;
@@ -1958,7 +1960,7 @@ export async function submitPaymentRequest(
       lastError: null,
       submissionStartedAt,
       submissionAttemptCount: paymentSubmissionAttemptCount(current) + 1,
-      ...(["generated_receipt", "expense_supplier_pix"].includes(current.sourceType) || isSalaryReplacement(current)
+      ...(requireClearBoleto || ["generated_receipt", "expense_supplier_pix"].includes(current.sourceType) || isSalaryReplacement(current)
         ? { submissionReservationId: submissionEventId } : {}),
       ...(current.sourceType === "financial_inbox" ? {
         duplicateCheck: {
@@ -1985,23 +1987,32 @@ export async function submitPaymentRequest(
     });
     return {
       pending: { ...current, ...patch, omitBeneficiaryDocumentOnRetry } as BankPaymentRequest & { omitBeneficiaryDocumentOnRetry: boolean },
-      prior: {
-        status: current.status,
-        lastError: current.lastError,
-        submissionStartedAt: current.submissionStartedAt,
-        submissionAttemptCount: current.submissionAttemptCount,
-      },
+      prior: current,
     };
   });
   const { pending, prior } = reserved;
   await projectExpenseBoletoInboxAfterCommit(pending);
-  const restoreBeforeBank = pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix" || isSalaryReplacement(pending);
+  const restoreBeforeBank = requireClearBoleto || pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix" || isSalaryReplacement(pending);
   let bankCallStarted = false;
   try {
     if (restoreBeforeBank) await onReserved?.();
     if (pending.paymentRail === "barcode") {
       if (!pending.barcodeSnapshot) throw new Error("Os dados da linha digitável não estão disponíveis.");
-      const bankCandidates = (await findInterBarcodePaymentsByCode(pending.barcodeSnapshot.code, true))
+      const candidates = await (options.lookupBoletoAtInter ?? findInterBarcodePaymentsByCode)(
+        pending.barcodeSnapshot.code, true,
+      ).catch((cause) => {
+        if (requireClearBoleto) {
+          throw new MobileBoletoSubmissionBlocked("A consulta final ao Inter não foi concluída. Tente consultar o boleto novamente.");
+        }
+        throw cause;
+      });
+      if (requireClearBoleto) {
+        requireClearMobileBoletoPreflight({
+          candidates, requestedAmount: pending.amount, dueDate: pending.barcodeSnapshot.dueDate,
+          scheduledFor: pending.barcodeSnapshot.scheduledFor, beneficiaryDocument: pending.barcodeSnapshot.beneficiaryDocument,
+        });
+      }
+      const bankCandidates = candidates
         .filter((candidate) => !["REJEITADO", "RECUSADO", "CANCELADO"].includes(String(candidate.statusPagamento || "").toUpperCase()));
       if (pending.sourceType === "financial_inbox" && bankCandidates.some((candidate) =>
         mapInterBarcodeStatus(candidate.statusPagamento, pending.barcodeSnapshot.scheduledFor) === "paid")) {
@@ -2020,6 +2031,7 @@ export async function submitPaymentRequest(
         throw new Error("O Banco Inter já possui pagamento para esta linha digitável com valores incompatíveis. Confira no Internet Banking antes de continuar.");
       }
       const recovered = previous[0] ?? null;
+      if (!recovered) bankCallStarted = true;
       const result = recovered ? {
         quantidadeAprovadores: recovered.aprovacoesNecessarias,
         dataAgendamento: recovered.dataPagamento,
@@ -2314,7 +2326,7 @@ export async function submitPaymentRequest(
       && bankCallStarted && error instanceof InterApiError && error.operation === "oauth-token";
     if (restoreBeforeBank && (!bankCallStarted || supplierPixAuthenticationFailed)) {
       const at = new Date().toISOString();
-      await financialDbAdmin.runTransaction(async (transaction) => {
+      const restored = await financialDbAdmin.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(requestRef);
         if (!snapshot.exists || snapshot.get("status") !== "submitting"
           || snapshot.get("submissionReservationId") !== submissionEventId
@@ -2324,16 +2336,20 @@ export async function submitPaymentRequest(
           || snapshot.get("interRequestId")) {
           throw new Error("A reserva do pagamento mudou; confira o estado antes de tentar novamente.");
         }
-        transaction.set(requestRef, {
+        transaction.update(requestRef, {
           status: prior.status,
           lastError: prior.lastError ?? FieldValue.delete(),
           submissionStartedAt: prior.submissionStartedAt ?? FieldValue.delete(),
           submissionAttemptCount: prior.submissionAttemptCount ?? FieldValue.delete(),
           submissionReservationId: FieldValue.delete(),
+          ...(requireClearBoleto ? { duplicateCheck: prior.duplicateCheck ?? FieldValue.delete() } : {}),
           updatedAt: at,
-        }, { merge: true });
+        });
+        const restored = { ...prior, updatedAt: at };
+        if (requireClearBoleto) enqueueExpenseBoletoInboxProjection(transaction, restored, at);
         transaction.create(requestRef.collection("events").doc(), {
-          type: supplierPixAuthenticationFailed ? "SUPPLIER_PIX_OAUTH_FAILED_BEFORE_SUBMISSION"
+          type: requireClearBoleto ? "MOBILE_BOLETO_BANK_CHECK_BLOCKED_BEFORE_SUBMISSION"
+            : supplierPixAuthenticationFailed ? "SUPPLIER_PIX_OAUTH_FAILED_BEFORE_SUBMISSION"
             : isSalaryReplacement(pending) ? "LOCAL_SALARY_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
             : pending.sourceType === "expense_supplier_pix" ? "LOCAL_SUPPLIER_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
               : "LOCAL_RECEIPT_VALIDATION_BLOCKED_BEFORE_INTER",
@@ -2342,7 +2358,9 @@ export async function submitPaymentRequest(
           actorEmail: actor === "system" ? null : actor.email ?? null,
           reservationId: submissionEventId,
         });
+        return restored;
       });
+      if (requireClearBoleto) await projectExpenseBoletoInboxAfterCommit(restored);
       throw error;
     }
     const lastError = safeInterPaymentError(error);

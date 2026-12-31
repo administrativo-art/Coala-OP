@@ -65,11 +65,17 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
 }
 
 /** Authorize and send follow what the server allows; resending, batches and overdue boletos stay on the web. */
-@Composable fun PaymentsScreen(vm: PaymentsViewModel, onBack: () -> Unit, initialFilter: String = "send") {
+@Composable fun PaymentsScreen(
+    vm: PaymentsViewModel, onBack: () -> Unit, initialFilter: String = "send", initialPaymentId: String? = null,
+) {
     val state by vm.state.collectAsStateWithLifecycle(); val feedback by vm.feedback.collectAsStateWithLifecycle()
     val owner = LocalOwner.current
     val dataOwner = if (LocalDeveloperViewAsActive.current) "view-as:${LocalDeveloperViewAsName.current}" else owner
-    LaunchedEffect(dataOwner) { vm.load(dataOwner) }
+    val reload: () -> Unit = {
+        if (initialPaymentId == null) vm.load(dataOwner) else vm.openPrepared(dataOwner, initialPaymentId)
+    }
+    val close: () -> Unit = if (initialPaymentId == null) ({ vm.close() }) else onBack
+    LaunchedEffect(dataOwner, initialPaymentId) { reload() }
     var chosen by rememberSaveable { mutableStateOf(if (initialFilter == "attention") "attention,rejected" else "ready") }
     var shownMonth by rememberSaveable { mutableStateOf(YearMonth.from(today()).toString()) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -79,10 +85,13 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
     val opened by vm.open.collectAsStateWithLifecycle()
     val document by vm.document.collectAsStateWithLifecycle()
     val payments = state.payments?.takeIf { state.owner == dataOwner }
-    val current = opened?.takeIf { payments != null }
+    val current = opened?.takeIf {
+        if (initialPaymentId == null) payments != null
+        else state.owner == dataOwner && it.id == initialPaymentId
+    }
     val open = current?.item
     val readOnly = LocalDeveloperViewAsActive.current
-    BackHandler(enabled = current != null) { vm.close() }
+    BackHandler(enabled = current != null) { close() }
     val pdf = document
     if (pdf != null && open != null) {
         BackHandler { vm.closeDocument() }
@@ -91,25 +100,30 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
         val tracking = paymentBucket(open) in setOf("approval", "scheduled", "processing", "statement", "paid", "rejected")
         val subtitle = if (tracking) "Acompanhamento do pagamento" else if (open.rail == "barcode") "Revisar boleto" else "Revisar pagamento"
         val check = state.checks[open.id]
+        val actions = current.availableActions
         var seeing by rememberSaveable(open.id) { mutableStateOf(false) }
-        Page(paymentTitle(open), feedback, { vm.close() },
-            header = { TopBar(paymentTitle(open), subtitle, feedback.busy, { vm.close() }) },
-            footer = if (readOnly || current.actions.isEmpty()) null else ({
+        Page(paymentTitle(open), feedback, close,
+            header = { TopBar(paymentTitle(open), subtitle, feedback.busy, close) },
+            footer = if (readOnly || actions.isEmpty()) null else ({
                 val asking = current.confirming
-                if (asking != null) InlineConfirmation(paymentConfirmation(asking, open), feedback.busy, { vm.cancel() }, "Confirmar: ${paymentActionLabel(asking).replaceFirstChar { it.lowercase() }}") { vm.confirm() }
-                else current.actions.forEach { action ->
-                    if (!paymentNeedsCheck(open, action) || check?.result == "clear") Action(paymentActionLabel(action), feedback.busy) { vm.ask(action) }
-                    else when (check?.result) {
-                        "loading" -> Action("Consultando no Inter…", enabled = false) {}
-                        "found" -> Action("Ver agendamento", feedback.busy, secondary = true) { seeing = true }
-                        "unavailable" -> Action("Tentar novamente", feedback.busy) { vm.lookup() }
-                        else -> Action("Consultar no Inter", feedback.busy) { vm.lookup() }
+                if (asking != null) {
+                    val label = if (paymentNeedsCheck(open, asking)) "Confirmar envio ao Inter"
+                        else "Confirmar: ${paymentActionLabel(asking).replaceFirstChar { it.lowercase() }}"
+                    InlineConfirmation(paymentConfirmation(asking, open), feedback.busy, { vm.cancel() }, label) {
+                        vm.confirm(keepDetail = initialPaymentId != null)
+                    }
+                } else actions.forEach { action ->
+                    when {
+                        !paymentNeedsCheck(open, action) -> Action(paymentActionLabel(action), feedback.busy) { vm.ask(action) }
+                        check?.result == "loading" -> Action("Consultando no Inter…", enabled = false) {}
+                        check?.result == "found" -> Action("Ver agendamento", feedback.busy, secondary = true) { seeing = true }
+                        else -> Action("Enviar boleto", feedback.busy) { vm.ask(action) }
                     }
                 }
             })) {
             if (tracking) PaymentTracking(open, current.requestedOn)
-            else PaymentReview(open, check.takeIf { current.actions.any { paymentNeedsCheck(open, it) } },
-                asksBank = current.actions.any { paymentNeedsCheck(open, it) }, requestedOn = current.requestedOn)
+            else PaymentReview(open, check.takeIf { actions.any { paymentNeedsCheck(open, it) } },
+                asksBank = actions.any { paymentNeedsCheck(open, it) }, requestedOn = current.requestedOn)
             current.expense?.let { LinkedExpenseCard(it) }
             if (current.hasDocument) Action("Abrir PDF arquivado", feedback.busy, secondary = true) { vm.openDocument() }
         }
@@ -119,6 +133,10 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
             check.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             Text("Com um pagamento no banco, o app não cria outra ordem para este boleto.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
             Action("Voltar", secondary = true) { seeing = false }
+        }
+    } else if (initialPaymentId != null) {
+        Page("Pagamento do boleto", feedback, onBack, onRefresh = reload) {
+            if (!feedback.busy && feedback.error != null) Action("Tentar carregar o pagamento") { reload() }
         }
     } else Page("Pagamentos", feedback, onBack, header = { TopBar("Pagamentos", "Revisão e acompanhamento", feedback.busy, onBack) }, onRefresh = { vm.load(dataOwner) }) {
         if (payments == null) {
@@ -369,7 +387,7 @@ private enum class Tone { ROSE, INFO, WARNING, OK, DANGER, GREY }
         "clear" -> Triple("Sem duplicidade", Tone.OK, "Nenhum pagamento encontrado para este boleto. A checagem será repetida no envio.")
         "found" -> Triple("Já está no Inter", Tone.WARNING, check.message ?: "O Inter já tem um pagamento para este boleto.")
         "unavailable" -> Triple("Inconclusiva", Tone.DANGER, "Não foi possível confirmar a situação no Inter. Tente novamente.")
-        else -> Triple("Pendente", Tone.INFO, "Consulte pela linha digitável antes de decidir o envio.")
+        else -> Triple("Pendente", Tone.INFO, "Ao tocar em Enviar boleto, o app consulta se ele já está no Inter.")
     }
     CardBlock {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

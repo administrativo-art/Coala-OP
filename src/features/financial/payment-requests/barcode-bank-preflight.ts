@@ -42,3 +42,13 @@ export function barcodeBankPreflight(params: {
   }
   return { kind: "recover", payment, bankTransactionCode };
 }
+
+
+export class MobileBoletoSubmissionBlocked extends Error {}
+
+export function requireClearMobileBoletoPreflight(params: Parameters<typeof barcodeBankPreflight>[0]) {
+  const preflight = barcodeBankPreflight(params);
+  if (preflight.kind === "clear") return;
+  throw new MobileBoletoSubmissionBlocked(preflight.kind === "blocked" ? preflight.reason
+    : "O Inter já tem um pagamento para este boleto. Confira o agendamento antes de continuar.");
+}

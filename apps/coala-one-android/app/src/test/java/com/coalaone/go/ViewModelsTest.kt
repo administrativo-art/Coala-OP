@@ -19,6 +19,65 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelsTest {
+    @Test fun confirmedBoletoOpensExactPaymentAndOnlyFinalTapAuthorizesAndSends() = runTest {
+        val calls = mutableListOf<String>()
+        val order = PaymentItem("prepared", "send", "Aguarda autorização", "barcode", 1521.10, "Condomínio")
+        var payment = PaymentDetailResponse(order, listOf("authorize"), version = "prepared-version", canAuthorizeAndSubmitBoleto = true)
+        var checkResult = "found"
+        val api = object : ApiService by DemoApi() {
+            override suspend fun answerPepperAmount(answer: PepperAmountReply): PepperReviewResult {
+                calls += "review:${answer.id}"
+                return PepperReviewResult("prepared", order.id)
+            }
+            override suspend fun payments(scope: String?): PaymentList = error("A continuação deve usar o detalhe da ordem.")
+            override suspend fun payment(id: String): PaymentDetailResponse {
+                calls += "read:$id"
+                return payment
+            }
+            override suspend fun paymentBankCheck(id: String): PaymentBankCheck {
+                calls += "check:$id"
+                return PaymentBankCheck(checkResult)
+            }
+            override suspend fun authorizePayment(id: String, body: okhttp3.RequestBody): PaymentDetailResponse {
+                calls += "authorize:$id:${okio.Buffer().also { body.writeTo(it) }.readUtf8()}"
+                payment = PaymentDetailResponse(order.copy(status = "ready_to_submit"), listOf("submit"), version = "authorized-version")
+                return payment
+            }
+            override suspend fun submitPayment(id: String, body: okhttp3.RequestBody): PaymentDetailResponse {
+                calls += "submit:$id:${okio.Buffer().also { body.writeTo(it) }.readUtf8()}"
+                payment = PaymentDetailResponse(order.copy(status = "scheduled"), version = "sent-version")
+                return payment
+            }
+        }
+        val repo = repository(auth, api)
+        val review = PepperReviewsViewModel(repo, androidx.lifecycle.SavedStateHandle())
+        review.answerAmount(PepperReview("charge", 1, "Condomínio", "2026-12", emptyList()), PepperAmountAnswer(1, 50000, 97110))
+        advanceUntilIdle()
+        assertEquals("prepared", review.preparedPayment.value)
+        val vm = PaymentsViewModel(repo)
+        vm.openPrepared("owner", review.preparedPayment.value!!)
+        advanceUntilIdle()
+        assertEquals(listOf("review:charge", "read:prepared"), calls)
+        vm.ask(BOLETO_AUTHORIZE_AND_SEND)
+        advanceUntilIdle()
+        assertEquals("found", vm.state.value.checks[order.id]?.result)
+        assertNull(vm.open.value?.confirming)
+        vm.confirm(keepDetail = true)
+        assertEquals(listOf("review:charge", "read:prepared", "read:prepared", "check:prepared"), calls)
+
+        checkResult = "clear"
+        vm.ask(BOLETO_AUTHORIZE_AND_SEND)
+        advanceUntilIdle()
+        assertEquals(BOLETO_AUTHORIZE_AND_SEND, vm.open.value?.confirming)
+        assertTrue(calls.none { it.startsWith("authorize:") || it.startsWith("submit:") })
+        vm.confirm(keepDetail = true)
+        vm.confirm(keepDetail = true)
+        advanceUntilIdle()
+        assertEquals("scheduled", vm.open.value?.item?.status)
+        assertEquals(listOf("authorize:prepared:{\"version\":\"prepared-version\"}",
+            "submit:prepared:{\"version\":\"authorized-version\"}", "read:prepared"), calls.takeLast(3))
+    }
+
     @Test fun historicalSearchKeepsOriginalDayAndRejectsLateUnitResponse() = runTest {
         val first = kotlinx.coroutines.CompletableDeferred<HistoricalWithdrawals>()
         val unitA = "unit-a"; val unitB = "unit-b"; val day = "2026-12-05"

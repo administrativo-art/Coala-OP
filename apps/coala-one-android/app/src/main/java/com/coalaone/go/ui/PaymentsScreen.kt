@@ -69,8 +69,15 @@ data class PaymentsState(val owner: String? = null, val payments: List<PaymentIt
     val checks: Map<String, PaymentBankCheck> = emptyMap())
 /** The open payment as last read by id. [confirming] is the action awaiting the second tap. */
 data class PaymentOpen(val id: String, val item: PaymentItem? = null, val actions: List<String> = emptyList(), val confirming: String? = null,
-    val version: String = "", val hasDocument: Boolean = false, val requestedOn: String? = null, val expense: LinkedPaymentExpense? = null)
+    val version: String = "", val hasDocument: Boolean = false, val requestedOn: String? = null, val expense: LinkedPaymentExpense? = null,
+    val canAuthorizeAndSubmitBoleto: Boolean = false,
+) {
+    val availableActions get() = if (canAuthorizeAndSubmitBoleto && actions == listOf("authorize")) {
+        listOf(BOLETO_AUTHORIZE_AND_SEND)
+    } else actions
+}
 
+internal const val BOLETO_AUTHORIZE_AND_SEND = "authorize_and_send_boleto"
 private const val UNKNOWN_RESULT = "Não sabemos se o pedido foi concluído. Confira a situação antes de tentar de novo."
 
 /** One-shot: OkHttp never sends the same authorization or submission twice. */
@@ -91,8 +98,11 @@ fun paymentConfirmation(action: String, item: PaymentItem): String {
     // The second tap names only who the payment itself names; the expense is said apart, as such.
     val reference = if (item.payeeName != null) null else "Na despesa: ${item.supplier ?: item.description}"
     val who = listOfNotNull(paymentMoney(item.amount), item.payeeName ?: "favorecido sem nome no boleto", item.payeeDocument, paymentDate(item.dueDate)?.let { "vence $it" }).joinToString(" · ")
-    val effect = if (action == "authorize") "Registra a autorização financeira no Coala. O envio ao banco é o passo seguinte."
-        else "Pode efetuar ou agendar o pagamento. Só há aprovação no Inter se a conta exigir dupla aprovação."
+    val effect = when (action) {
+        "authorize" -> "Registra a autorização financeira no Coala. O envio ao banco é o passo seguinte."
+        BOLETO_AUTHORIZE_AND_SEND -> "Autoriza no Coala e envia ao Inter para pagamento ou agendamento."
+        else -> "Pode efetuar ou agendar o pagamento. Só há aprovação no Inter se a conta exigir dupla aprovação."
+    }
     return listOfNotNull(who, reference, effect).joinToString("\n")
 }
 
@@ -166,28 +176,25 @@ fun paymentNeedsCheck(item: PaymentItem, action: String) = item.rail == "barcode
         opened.value = PaymentOpen(id, mutable.value.payments?.firstOrNull { it.id == id })
         run { read(id) }
     }
+    fun openPrepared(owner: String, id: String) = run {
+        if (mutable.value.owner != owner) {
+            mutable.value = PaymentsState(owner)
+            checkedVersions.clear()
+        }
+        pdf.value = null
+        opened.value = PaymentOpen(id)
+        read(id)
+    }
     private suspend fun read(id: String) {
         val answer = repository.api.payment(id)
         if (opened.value?.id == id) opened.value = PaymentOpen(id, answer.payment, answer.actions,
-            version = answer.version, hasDocument = answer.hasDocument, requestedOn = answer.requestedOn, expense = answer.expense)
+            version = answer.version, hasDocument = answer.hasDocument, requestedOn = answer.requestedOn, expense = answer.expense,
+            canAuthorizeAndSubmitBoleto = answer.canAuthorizeAndSubmitBoleto)
         // A payment that changed has to be asked about again.
         val checks = if (checkedVersions[id]?.let { it != answer.version } == true) mutable.value.checks - id else mutable.value.checks
         mutable.value = mutable.value.copy(payments = mutable.value.payments?.map { if (it.id == id) answer.payment else it }, checks = checks)
     }
     private fun checked(id: String, check: PaymentBankCheck) { mutable.value = mutable.value.copy(checks = mutable.value.checks + (id to check)) }
-    fun lookup() {
-        val id = opened.value?.id ?: return
-        val version = opened.value?.version.orEmpty()
-        run {
-            checkedVersions[id] = version
-            checked(id, PaymentBankCheck("loading"))
-            try { checked(id, repository.api.paymentBankCheck(id)) }
-            catch (cause: Exception) {
-                checked(id, PaymentBankCheck("unavailable"))
-                if (cause is CancellationException) throw cause
-            }
-        }
-    }
     fun openDocument() {
         val id = opened.value?.id ?: return
         run { pdf.value = repository.api.paymentDocument(id).use { it.bytes() } }
@@ -199,25 +206,47 @@ fun paymentNeedsCheck(item: PaymentItem, action: String) = item.rail == "barcode
             read(id)
             val current = opened.value ?: return@run
             val item = current.item ?: return@run
-            if (action in current.actions && (!paymentNeedsCheck(item, action) || mutable.value.checks[id]?.result == "clear"))
-                opened.value = current.copy(confirming = action)
+            if (action !in current.availableActions) return@run
+            if (paymentNeedsCheck(item, action)) {
+                checkedVersions[id] = current.version
+                checked(id, PaymentBankCheck("loading"))
+                val bank = try { repository.api.paymentBankCheck(id) } catch (cause: Exception) {
+                    if (cause is CancellationException) throw cause
+                    PaymentBankCheck("unavailable")
+                }
+                checked(id, bank)
+                if (bank.result != "clear") return@run
+            }
+            opened.value = current.copy(confirming = action)
         }
     }
     fun cancel() { opened.value = opened.value?.copy(confirming = null) }
-    fun confirm() {
+    fun confirm(keepDetail: Boolean = false) {
         val current = opened.value ?: return
         val action = current.confirming ?: return
-        if (feedback.value.busy) return
+        val item = current.item ?: return
+        if (feedback.value.busy || action !in current.availableActions) return
+        if (paymentNeedsCheck(item, action) && (mutable.value.checks[current.id]?.result != "clear"
+                || checkedVersions[current.id] != current.version)) return
         // The buttons leave before the request does: a second tap finds nothing to repeat.
         opened.value = current.copy(actions = emptyList(), confirming = null)
         run(when (action) { "authorize" -> "Autorização registrada."; "submit" -> "Pedido enviado. Confira a situação."
             else -> "Autorizado e enviado ao banco. Confira a situação." }) {
             try {
                 val body = paymentBody(current.version)
-                if (action == "submit") repository.api.submitPayment(current.id, body) else repository.api.authorizePayment(current.id, body)
+                when (action) {
+                    BOLETO_AUTHORIZE_AND_SEND -> {
+                        val authorized = repository.api.authorizePayment(current.id, body)
+                        if ("submit" !in authorized.actions || authorized.payment.id != current.id || authorized.version.isBlank()) {
+                            throw AppFailure(ErrorCategory.CONFLICT, false, "Confira a solicitação autorizada antes de enviar ao Inter.")
+                        }
+                        repository.api.submitPayment(current.id, paymentBody(authorized.version))
+                    }
+                    "submit" -> repository.api.submitPayment(current.id, body)
+                    else -> repository.api.authorizePayment(current.id, body)
+                }
                 read(current.id)
-                // Sent: back to the list, with the notice.
-                if (action != "authorize") opened.value = null
+                if (action != "authorize" && !keepDetail) opened.value = null
             } catch (cause: Exception) {
                 if (cause is CancellationException) throw cause
                 // Anything but success is unknown until the server says otherwise: read, never resend.
