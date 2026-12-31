@@ -62,7 +62,7 @@ test("a revisão de valor seleciona um único PDF da cobrança com a mesma evid�
   const pdf = { ...linked.attachments[0]!, contentType: "application/pdf", size: 500,
     storagePath: "financial-inbox/workspace/charge/attachments/boleto.pdf" };
   const message = { ...linked, id: "charge", workspaceId: "workspace", attachments: [pdf] };
-  assert.deepEqual(pepperAmountDocument(message), { storagePath: pdf.storagePath, sha256: pdf.sha256, text: "", needsTextVerification: false, equivalentTexts: [] });
+  assert.deepEqual(pepperAmountDocument(message), { storagePath: pdf.storagePath, sha256: pdf.sha256, text: "", needsTextVerification: false, equivalents: [] });
   assert.equal(pepperAmountDocument({ ...message, attachments: [pdf, pdf] }), null);
   assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, storagePath: pdf.storagePath.replace("/workspace/", "/other/") }] }), null);
   assert.equal(pepperAmountDocument({ ...message, attachments: [{ ...pdf, extractedHints: { ...pdf.extractedHints!, amountCents: 123 } }] }), null);
@@ -72,7 +72,7 @@ test("a revisão de valor seleciona um único PDF da cobrança com a mesma evid�
   const updatedPdf = { ...linkedPdf, sha256: "a".repeat(64),
     storagePath: "financial-inbox/workspace/charge/linked/boleto-v2.pdf" };
   assert.deepEqual(pepperAmountDocument({ ...message, attachments: [linkedPdf, updatedPdf] }), {
-    storagePath: linkedPdf.storagePath, sha256: linkedPdf.sha256, text: barcode, needsTextVerification: false, equivalentTexts: [barcode],
+    storagePath: linkedPdf.storagePath, sha256: linkedPdf.sha256, text: barcode, needsTextVerification: false, equivalents: [{ storagePath: updatedPdf.storagePath, sha256: updatedPdf.sha256, text: barcode }],
   });
   const conflict = { ...updatedPdf, extractedHints: { ...updatedPdf.extractedHints, dueDate: "2027-01-06" } };
   assert.equal(pepperAmountDocument({ ...message, attachments: [linkedPdf, conflict] }), null);

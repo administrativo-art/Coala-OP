@@ -17,7 +17,7 @@ import { applyPepperFutureAmounts, readPepperAmountForecasts, samePepperAmountPr
 import { getFinancialInboxMessage } from "./repository.server";
 import type { FinancialInboxMessage } from "./types";
 import { linkInboxChargeToExistingExpense, linkSuggestedInboxCharge } from "./workflow.server";
-import { hasPepperDocumentFpp, samePepperDocumentBreakdown } from "./pepper-document-components";
+import { hasPepperDocumentFpp, pepperDocumentHashesMatch, samePepperDocumentBreakdown } from "./pepper-document-components";
 
 const digits = (value: unknown) => typeof value === "string" ? value.replace(/\D/g, "") : "";
 const stateRef = (id: string) => financialDbAdmin.collection("financialSystemState").doc(`pepper-inbox_${id}`);
@@ -99,9 +99,12 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
       if (!approvedRule.amountReview || review.get("pendingField") !== "amount" || !preview
         || !document || !review.get("documentSha256") || document.sha256 !== review.get("documentSha256")
         || answer.version !== review.get("version") || preview.billedCents !== candidate.amountCents
-        || (components ? !samePepperDocumentBreakdown(document.text, candidate.amountCents, components,
-          preview.documentBreakdown, document.equivalentTexts)
-          : approvedRule.inboxApproval && hasPepperDocumentFpp(document.text, document.equivalentTexts))
+        || (components ? !preview.documentBreakdown?.historicalComparison?.length
+          || !pepperDocumentHashesMatch(document, preview.documentBreakdown.documentShas)
+          || !samePepperDocumentBreakdown(document.text, candidate.amountCents, components,
+            preview.documentBreakdown, document.equivalents.map(file => file.text))
+          : approvedRule.inboxApproval && (!pepperDocumentHashesMatch(document, preview.documentShasWithoutFpp)
+            || hasPepperDocumentFpp(document.text, document.equivalents.map(file => file.text))))
         || !validPepperAmountAnswer(preview, answer, approvedRule)) throw new Error("PEPPER_AMOUNT_CONFIRMATION_REQUIRED");
       amountReview = { preview, answer, allocations: [
         { accountPlanId: approvedRule.amountReview.fixedAccountPlanId, amountCents: answer.fixedCents },

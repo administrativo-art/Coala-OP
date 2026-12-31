@@ -85,7 +85,7 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
   }
   const contract = request.headers.get("x-coala-pepper-review");
   return NextResponse.json({
-    reviews: await listPepperReviews(actor, contract === "amount-v1" || contract === "amount-v2", contract === "amount-v2"),
+    reviews: await listPepperReviews(actor, contract === "amount-v1", request.headers.get("x-coala-pepper-documents") === "1"),
   }, { headers });
 });
 

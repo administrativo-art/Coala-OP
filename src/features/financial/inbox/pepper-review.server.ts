@@ -3,16 +3,17 @@ import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { canAccessUnit, resolveUnitAccess } from "@/lib/unit-access";
 import { AppError } from "@/lib/observability/app-error";
-import { canExecutePepperRule, pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperRuleFingerprint, pepperRulesSchema, type PepperCase } from "./pepper-policy";
+import { canExecutePepperRule, pepperAmountDocument, pepperAmountIdentityMatches, pepperCase, pepperRuleFingerprint, pepperRulesSchema, type PepperCase, type PepperRule } from "./pepper-policy";
 import type { PepperMobileAnswer, PepperReviewAnswer } from "./pepper-review-contract";
 import { itemizedPepperFixedAmountMatches, readPepperAmountForecasts, samePepperAmountPreview,
   validPepperAmountAnswer, type PepperAmountReview } from "./pepper-amount-review.server";
 import { financialDateKey } from "../lib/financial-dates";
 import { readMobileBoletoDocument } from "../payment-requests/mobile-boleto.server";
 import { extractDeterministicFinancialDocumentText } from "./document-text";
-import { classifyFinancialEmail } from "./parser";
-import type { FinancialInboxMessage } from "./types";
-import { hasPepperDocumentFpp, samePepperDocumentBreakdown, type PepperDocumentBreakdown } from "./pepper-document-components";
+import { classifyFinancialEmail, normalizePaymentBarcode } from "./parser";
+import { extractFinancialDocument } from "./document-extraction.server";
+import type { FinancialInboxDocumentHints, FinancialInboxMessage } from "./types";
+import { hasPepperDocumentFpp, hasPepperDocumentSection, PEPPER_DOCUMENT_MODEL, pepperDocumentComponents, pepperDocumentHashesMatch, samePepperDocumentBreakdown } from "./pepper-document-components";
 
 const reviewCollection = (workspaceId: string) =>
   financialDbAdmin.collection("financialInboxSettings").doc(workspaceId).collection("pepperReviews");
@@ -84,6 +85,64 @@ async function verifiedReviewPdf(file: { storagePath: string; sha256: string }) 
   return contents && contents.length <= 10 * 1024 * 1024 && contents.subarray(0, 5).toString("ascii") === "%PDF-" ? contents : null;
 }
 
+type ArchivedDocument = NonNullable<ReturnType<typeof pepperAmountDocument>>;
+
+async function readPepperCompositionArchive(message: FinancialInboxMessage, document: ArchivedDocument,
+  rule: PepperRule, total: number) {
+  if (document.equivalents.length > 3) return null;
+  const sources = [document, ...document.equivalents];
+  const digits = (value: string | null | undefined) => value?.replace(/\D/g, "") ?? "";
+  const identity = message.classification.billingIdentity;
+  const expected = normalizePaymentBarcode(message.classification.barcode ?? "");
+  const results = await Promise.all(sources.map(async file => {
+    const pdf = await verifiedReviewPdf(file);
+    if (!pdf) return null;
+    const input = { buffer: pdf, contentType: "application/pdf", filename: "boleto.pdf" };
+    const extracted = await extractDeterministicFinancialDocumentText(input).catch(() => null);
+    if (!extracted?.complete) return null;
+    const ocr = extracted.text ? null : await extractFinancialDocument({
+      ...input, subject: "", senderDomain: null, allowAi: true, model: PEPPER_DOCUMENT_MODEL,
+    });
+    if (ocr && ocr.status !== "ocr_extracted") return null;
+    const text = ocr?.text ?? extracted.text;
+    const hints: FinancialInboxDocumentHints | null | undefined = ocr?.hints;
+    const { classification } = classifyFinancialEmail({ subject: "", documentText: text });
+    const barcode = normalizePaymentBarcode(hints?.barcode ?? classification.barcode ?? "");
+    if (!expected || barcode !== expected || (hints?.dueDate ?? classification.dueDate) !== message.classification.dueDate
+      || (hints?.amountCents ?? classification.amountCents) !== total
+      || digits(hints?.supplierTaxId ?? classification.billingIdentity?.supplierTaxId) !== digits(identity?.supplierTaxId)
+      || digits(hints?.customerAccount ?? classification.billingIdentity?.customerAccount) !== digits(identity?.customerAccount)
+      || !pepperAmountIdentityMatches(text, rule) || !hasPepperDocumentSection(text)) return null;
+    return { text, sha256: file.sha256 };
+  }));
+  return results.every(result => result !== null) ? results : null;
+}
+
+export async function verifyPepperDocumentComposition(message: FinancialInboxMessage, document: ArchivedDocument,
+  rule: PepperRule, total: number) {
+  const components = rule.amountReview?.documentComponents;
+  if (!components) return null;
+  const canonical = pepperDocumentComponents(document.text, total, components);
+  if (!canonical) return null;
+  const verified = await readPepperCompositionArchive(message, document, rule, total);
+  const matches = verified?.every(file => {
+    const current = pepperDocumentComponents(file.text, total, components);
+    return current?.length === canonical.length && current.every((line, index) => line.cents === canonical[index]?.cents);
+  });
+  return matches ? verified!.map(file => file.sha256) : null;
+}
+
+export async function verifyPepperLegacyComposition(message: FinancialInboxMessage, document: ArchivedDocument,
+  rule: PepperRule, total: number, labels: Pick<PepperAmountReview, "fixedLabel" | "variableLabel">) {
+  const verified = await readPepperCompositionArchive(message, document, rule, total);
+  if (!verified?.length) return null;
+  const twoRubrics = { fixedAliases: [labels.fixedLabel], variableAliases: [labels.variableLabel], additional: [] };
+  const evidence = verified.map(file => hasPepperDocumentFpp(file.text) ? null : pepperDocumentComponents(file.text, total, twoRubrics));
+  const [primary] = evidence;
+  return primary && evidence.every(lines => lines?.every((line, index) => line.cents === primary[index]?.cents))
+    ? verified.map(file => file.sha256) : null;
+}
+
 export async function verifiedAmountDocument(message: FinancialInboxMessage, checkBytes: boolean) {
   const file = pepperAmountDocument(message);
   if (!file) return null;
@@ -138,14 +197,37 @@ export async function openPepperAllocationReview(message: FinancialInboxMessage,
   });
 }
 
-export async function openPepperAmountReview(message: FinancialInboxMessage, candidate: PepperCase, today: string,
-  suppliedBreakdown?: PepperDocumentBreakdown) {
+export function writePepperAmountReview(transaction: FirebaseFirestore.Transaction,
+  current: FirebaseFirestore.DocumentSnapshot, message: FinancialInboxMessage, candidate: PepperCase,
+  documentSha256: string, preview: PepperAmountReview) {
+  const rule = candidate.rule!;
+  const approval = rule.amountReview!;
+  const fingerprint = pepperRuleFingerprint(rule);
+  const review = reviewValue(current);
+  if (review?.pendingField === "amount" && review.messageUpdatedAt === message.updatedAt
+    && review.ruleFingerprint === fingerprint && review.documentSha256 === documentSha256
+    && review.amount && samePepperAmountPreview(review.amount, preview)
+    && JSON.stringify(review.amount.documentBreakdown) === JSON.stringify(preview.documentBreakdown)
+    && JSON.stringify(review.amount.documentShasWithoutFpp) === JSON.stringify(preview.documentShasWithoutFpp)) return review;
+  const next: StoredReview = {
+    workspaceId: message.workspaceId, unitId: rule.unitId, ruleId: rule.id, ruleFingerprint: fingerprint,
+    messageUpdatedAt: message.updatedAt, status: "open", pendingField: "amount", description: preview.forecastDescription,
+    competence: candidate.competence, version: (review?.version ?? 0) + 1, centers: [], amount: preview, documentSha256,
+    ...(rule.customerAccount === null && approval.identityAnchor ? {
+      expectedIdentityKind: approval.identityAnchor.kind, expectedIdentityText: approval.identityAnchor.text,
+    } : {}),
+  };
+  transaction.set(current.ref, next);
+  return { ...next, id: message.id };
+}
+
+export async function openPepperAmountReview(message: FinancialInboxMessage, candidate: PepperCase, today: string) {
   const rule = candidate.rule;
   const approval = rule?.amountReview;
   if (!rule || !approval || candidate.action !== "reconcile_forecast" || !message.classification.supplierName) return null;
   const document = await verifiedAmountDocument(message, false);
   if (!document || !pepperAmountIdentityMatches(document.text, rule)) return null;
-  if (rule.inboxApproval && !approval.documentComponents && hasPepperDocumentFpp(document.text, document.equivalentTexts)) return null;
+  if (rule.inboxApproval && !approval.documentComponents && hasPepperDocumentFpp(document.text, document.equivalents.map(file => file.text))) return null;
   const ref = reviewCollection(message.workspaceId).doc(message.id);
   const fingerprint = pepperRuleFingerprint(rule);
   return financialDbAdmin.runTransaction(async transaction => {
@@ -160,30 +242,20 @@ export async function openPepperAmountReview(message: FinancialInboxMessage, can
       || pepperRuleFingerprint(latest.rule) !== fingerprint) return null;
     const { preview } = await readPepperAmountForecasts(transaction, message.workspaceId, latest, rule,
       message.classification.supplierName!, today);
-    const review = reviewValue(current);
+    const previous = reviewValue(current);
     if (approval.documentComponents) {
-      const previousBreakdown = review?.ruleFingerprint === fingerprint && review.documentSha256 === document.sha256
+      const review = previous;
+      const analysis = review?.ruleFingerprint === fingerprint && review.documentSha256 === document.sha256
         ? review.amount?.documentBreakdown : undefined;
-      const analysis = suppliedBreakdown ?? previousBreakdown;
-      if (!analysis || !samePepperDocumentBreakdown(document.text, latest.amountCents, approval.documentComponents,
-        analysis, document.equivalentTexts)) return null;
+      if (!analysis?.historicalComparison?.length || !pepperDocumentHashesMatch(document, analysis.documentShas)
+        || !samePepperDocumentBreakdown(document.text, latest.amountCents,
+        approval.documentComponents, analysis, document.equivalents.map(file => file.text))) return null;
       preview.documentBreakdown = analysis;
+    } else if (rule.inboxApproval) {
+      if (previous?.ruleFingerprint !== fingerprint || !pepperDocumentHashesMatch(document, previous.amount?.documentShasWithoutFpp)) return null;
+      preview.documentShasWithoutFpp = previous.amount?.documentShasWithoutFpp;
     }
-    if (review?.pendingField === "amount" && review.messageUpdatedAt === message.updatedAt
-      && review.ruleFingerprint === fingerprint && review.documentSha256 === document.sha256
-      && review.amount && samePepperAmountPreview(review.amount, preview)
-      && JSON.stringify(review.amount.documentBreakdown) === JSON.stringify(preview.documentBreakdown)) return review;
-    const next: StoredReview = {
-      workspaceId: message.workspaceId, unitId: rule.unitId, ruleId: rule.id, ruleFingerprint: fingerprint,
-      messageUpdatedAt: message.updatedAt, status: "open", pendingField: "amount", description: preview.forecastDescription,
-      competence: latest.competence, version: (review?.version ?? 0) + 1, centers: [], amount: preview,
-      documentSha256: document.sha256,
-      ...(rule.customerAccount === null && approval.identityAnchor ? {
-        expectedIdentityKind: approval.identityAnchor.kind, expectedIdentityText: approval.identityAnchor.text,
-      } : {}),
-    };
-    transaction.set(ref, next);
-    return { ...next, id: message.id };
+    return writePepperAmountReview(transaction, current, message, latest, document.sha256, preview);
   });
 }
 
@@ -292,9 +364,13 @@ export async function answerPepperReview(actor: ServerUserContext, id: string, a
         throw fail("PEPPER_REVIEW_DOCUMENT_UNAVAILABLE", "CONFLICT", "O boleto arquivado está indisponível para confirmar a revisão.");
       }
       const components = activeRule.amountReview?.documentComponents;
-      if (components ? !samePepperDocumentBreakdown(document.text, candidate.amountCents, components,
-        review.amount.documentBreakdown, document.equivalentTexts)
-        : activeRule.inboxApproval && hasPepperDocumentFpp(document.text, document.equivalentTexts)) {
+      if (components ? !review.amount.documentBreakdown?.historicalComparison?.length
+        || !pepperDocumentHashesMatch(document, review.amount.documentBreakdown.documentShas)
+        || !samePepperDocumentBreakdown(document.text, candidate.amountCents, components,
+          review.amount.documentBreakdown, document.equivalents.map(file => file.text))
+        || !(await Promise.all(document.equivalents.map(async file => Boolean(await verifiedReviewPdf(file))))).every(Boolean)
+        : activeRule.inboxApproval && (!pepperDocumentHashesMatch(document, review.amount.documentShasWithoutFpp)
+          || hasPepperDocumentFpp(document.text, document.equivalents.map(file => file.text)))) {
         throw fail("PEPPER_REVIEW_DOCUMENT_COMPONENTS_REQUIRED", "CONFLICT", "A cobrança precisa de uma revisão com as rubricas do demonstrativo.");
       }
       let futureProofSha256: string | null = null;

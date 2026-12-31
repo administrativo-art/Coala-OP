@@ -127,14 +127,15 @@ export function pepperAmountDocument(message: FinancialInboxMessage) {
   const first = proven[0];
   const linkedVersions = first?.sourceType === "link" && first.sourceFingerprint
     ? storedInboxBoletoPdfs(message).filter(file => file.sourceType === "link" && file.sourceFingerprint === first.sourceFingerprint) : [];
-  if (linkedVersions.length > 1 && assessLinkedBoletoVersions(message, linkedVersions) !== "equivalent") return null;
+  if (linkedVersions.length > 1 && (linkedVersions.some(version => !files.includes(version))
+    || assessLinkedBoletoVersions(message, linkedVersions) !== "equivalent")) return null;
   const oneBoleto = proven.length === 1 || (linkedVersions.length > 1 && proven.every(file => linkedVersions.includes(file)));
   const deterministic = proven.length === 0 && files.length === 1 && !files[0]?.extractedHints && files[0]?.extractionStatus === "extracted";
   const file = oneBoleto ? first : deterministic ? files[0] : null;
   return file?.storagePath && file.sha256 ? { storagePath: file.storagePath, sha256: file.sha256,
     text: file.extractedHints?.documentText ?? "", needsTextVerification: deterministic,
-    equivalentTexts: linkedVersions.filter(version => version.sha256 !== file.sha256)
-      .map(version => version.extractedHints?.documentText ?? ""),
+    equivalents: linkedVersions.flatMap(version => version.sha256 !== file.sha256 && version.storagePath && version.sha256
+      ? [{ storagePath: version.storagePath, sha256: version.sha256, text: version.extractedHints?.documentText ?? "" }] : []),
   } : null;
 }
 

@@ -2,7 +2,15 @@ import type { PepperRule } from "./pepper-policy";
 
 type DocumentRule = NonNullable<NonNullable<PepperRule["amountReview"]>["documentComponents"]>;
 type DocumentLine = { label: string; cents: number };
-export type PepperDocumentBreakdown = { model: string; lines: DocumentLine[] };
+export type PepperHistoricalComparison = { competence: string; layout: "separate" | "combined" | "different" };
+export type PepperDocumentBreakdown = {
+  model: string;
+  decision: "confirmed" | "review";
+  lines: DocumentLine[];
+  documentShas: string[];
+  historicalComparison: PepperHistoricalComparison[];
+  historyVersions: { id: string; stamp: string }[];
+};
 export const PEPPER_DOCUMENT_MODEL = "gpt-6.3-astra";
 
 function demonstrative(text: string) {
@@ -31,7 +39,7 @@ function documentedLine(section: string, aliases: string[]): DocumentLine | null
 }
 
 export function hasPepperDocumentFpp(text: string, equivalentTexts: string[] = []) {
-  return [text, ...equivalentTexts].some(version => /\bFPP\b/.test(demonstrative(version)));
+  return [text, ...equivalentTexts].some(version => /\b(?:FPP|FUNDO DE PROPAGANDA)\b/.test(demonstrative(version)));
 }
 
 export function pepperDocumentComponents(text: string, total: number, rule: DocumentRule): DocumentLine[] | null {
@@ -45,7 +53,7 @@ export function pepperDocumentComponents(text: string, total: number, rule: Docu
 }
 
 export function samePepperDocumentBreakdown(text: string, total: number, rule: DocumentRule,
-  verified: PepperDocumentBreakdown | undefined, equivalentTexts: string[] = []) {
+  verified: Pick<PepperDocumentBreakdown, "model" | "lines"> | undefined, equivalentTexts: string[] = []) {
   if (!verified || !/^gpt-6\.3-astra(?:-[a-z0-9-]+)?$/.test(verified.model)) return false;
   return [text, ...equivalentTexts].every((version, index) => {
     const proof = pepperDocumentComponents(version, total, rule);
@@ -53,4 +61,18 @@ export function samePepperDocumentBreakdown(text: string, total: number, rule: D
       && proof.every((line, row) => line.cents === verified.lines[row]?.cents
         && (index > 0 || line.label === verified.lines[row]?.label));
   });
+}
+
+
+export function hasPepperDocumentSection(text: string) {
+  return Boolean(demonstrative(text).trim());
+}
+
+export function pepperDocumentHashesMatch(
+  document: { sha256: string; equivalents: { sha256: string }[] },
+  verifiedShas: string[] | undefined,
+) {
+  const shas = [document.sha256, ...document.equivalents.map(file => file.sha256)].sort();
+  return Boolean(verifiedShas?.length === shas.length
+    && [...verifiedShas].sort().every((sha, index) => sha === shas[index]));
 }

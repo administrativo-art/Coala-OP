@@ -24,10 +24,10 @@ const { adminApp, dbAdmin } = await import("../../src/lib/firebase-admin");
 const { financialDbAdmin } = await import("../../src/lib/firebase-financial-admin");
 const { executePepperInbox, retryPepperNotices } = await import("../../src/features/financial/inbox/pepper-execution.server");
 const { runPepperInbox, resumePepperReview } = await import("../../src/features/financial/inbox/pepper-job.server");
-const { pepperCase, pepperRulesSchema } = await import("../../src/features/financial/inbox/pepper-policy");
+const { pepperAmountDocument, pepperCase, pepperRuleFingerprint, pepperRulesSchema } = await import("../../src/features/financial/inbox/pepper-policy");
 const { financialDateKey } = await import("../../src/features/financial/lib/financial-dates");
 const { WORKSPACE_ID: workspaceId } = await import("../../src/lib/workspace");
-const { answerPepperReview, listPepperReviews, openPepperAllocationReview, openPepperAmountReview, readPepperAmountDocument } = await import("../../src/features/financial/inbox/pepper-review.server");
+const { answerPepperReview, listPepperReviews, openPepperAllocationReview, openPepperAmountReview, readPepperAmountDocument, verifyPepperDocumentComposition } = await import("../../src/features/financial/inbox/pepper-review.server");
 const { classifyFinancialEmail, normalizedBankSlipLine } = await import("../../src/features/financial/inbox/parser");
 const { chooseProvisionSuggestion } = await import("../../src/features/financial/inbox/provision-suggestions");
 const { itemizedPepperFixedAmountMatches } = await import("../../src/features/financial/inbox/pepper-amount-review.server");
@@ -87,17 +87,34 @@ process.env.OPENAI_API_KEY = "test-only";
 let modelCalls = 0;
 let rejectDocumentAnalysis = false;
 let documentHistory: unknown;
+let ocrFixture: Record<string, unknown> | null = null;
+let beforeDocumentReply: (() => Promise<unknown>) | null = null;
 globalThis.fetch = async (url, options) => {
+  if (String(url) === "https://api.openai.com/v1/files") {
+    assert.ok(ocrFixture && options?.body instanceof FormData);
+    assert.ok((options.body.get("file") as File).size);
+    return Response.json({ id: "test-only-scan" });
+  }
+  if (String(url) === "https://api.openai.com/v1/files/test-only-scan") {
+    assert.equal(options?.method, "DELETE");
+    return Response.json({ deleted: true });
+  }
   if (String(url) !== "https://api.openai.com/v1/responses") return fetchOriginal(url, options);
   const { model, input } = JSON.parse(String(options?.body));
   if (model === "gpt-6.3-astra") {
+    if (Array.isArray(input)) {
+      assert.ok(ocrFixture);
+      assert.deepEqual(input[0].content[0], { type: "input_file", file_id: "test-only-scan" });
+      return Response.json({ output_text: JSON.stringify(ocrFixture) });
+    }
     const data = JSON.parse(input);
     documentHistory = data.history;
+    if (beforeDocumentReply) await beforeDocumentReply();
     assert.deepEqual(Object.keys(data).sort(), ["billedCents", "competence", "demonstrative", "history"]);
     return Response.json({ status: "completed", model, output: [{ type: "message", content: [{
-      type: "output_text", text: JSON.stringify({ status: "confirmed", lines: rejectDocumentAnalysis
+      type: "output_text", text: JSON.stringify({ status: "review", lines: rejectDocumentAnalysis
         ? [{ label: "COND", cents: 55_000 }, { label: "ENERG", cents: 97_110 }]
-        : data.demonstrative }),
+        : data.demonstrative, historicalComparison: data.history.map(({ competence }: { competence: string }) => ({ competence, layout: "separate" })) }),
     }] }] });
   }
   modelCalls++;
@@ -352,7 +369,8 @@ try {
     const noticePath = `financial-inbox/${workspaceId}/${noticeId}/attachments/test-notice.pdf`;
     const pdfBytes = await syntheticPdf([
       "Demonstrativo de condomínio e energia elétrica", "Quiosque Sintético A12", `Vencimento: ${due.split("-").reverse().join("/")}`,
-      ...(documentComponents ? ["COND. 500,00 ENERG. 971,10", "TAXA FPP 50,00"] : []),
+      "Valor do documento: R$ 1.521,10",
+      ...(documentComponents ? ["COND. 500,00 ENERG. 971,10", "TAXA FPP 50,00"] : ["Condomínio: 550,00; Energia: 971,10"]),
       "Beneficiário CNPJ: 11.222.333/0001-81", amountBarcode,
     ]);
     const noticeBytes = await syntheticPdf(["Comunicado de reajuste de teste"]);
@@ -438,21 +456,30 @@ try {
       await strayLink.set({ obligationId: currentObligation.id });
       await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), /provisão e suas parcelas/);
       await strayLink.delete();
-      assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput),
-        { status: "open", id: toReview.id });
-      assert.equal((await currentObligation.get()).exists, false);
-      assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput),
-        { status: "open", id: toReview.id });
-      if (documentComponents) {
+      if (!documentComponents) {
+        const result = { status: "open", id: toReview.id };
+        assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
+        assert.equal((await currentObligation.get()).exists, false);
+        assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
+      } else {
+        await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), /leitura das vias/);
+        const [oldRule] = pepperRulesSchema.parse([{ ...approvalInput, id: `charge-${toReview.id}`,
+          approvedBy: "demo-finance", inboxApproval: { messageId: toReview.id, ...expected } }]);
         const reviewRef = settings.collection("pepperReviews").doc(toReview.id);
+        await Promise.all([
+          settings.update({ pepperPreparationRules: [oldRule, ...expiredRules.slice(1)] }),
+          reviewRef.set({ status: "open", version: 1, workspaceId, unitId: "demo_unit",
+            ruleFingerprint: pepperRuleFingerprint(oldRule), pendingField: "amount",
+            messageUpdatedAt: toReview.updatedAt, documentSha256: expected.documentSha256 }),
+        ]);
         const existing = await reviewRef.get();
         const previousMonth = financialDateKey(new Date(now.getTime() - 35 * 86_400_000))!.slice(0, 7);
         const oldForecast = financialDbAdmin.collection("expenses").doc("document_components_prior_forecast");
         const oldExpense = financialDbAdmin.collection("expenses").doc("document_components_prior_expense");
         await Promise.all([
-          oldForecast.set({ workspaceId, unitId: "demo_unit", status: "reconciled", provisionSeriesKey: seriesKey,
+          oldForecast.set({ workspaceId, unitId: "demo_unit", referenceResultCenterId: "demo_center", status: "reconciled", provisionSeriesKey: seriesKey,
             provisionCompetence: previousMonth, replacedByExpenseId: oldExpense.id }),
-          oldExpense.set({ workspaceId, status: "paid", reconciledProvisionId: oldForecast.id, accountAllocations: [
+          oldExpense.set({ workspaceId, unitId: null, resultCenterId: "demo_center", status: "paid", reconciledProvisionId: oldForecast.id, accountAllocations: [
             { accountPlanId: "condo_account", amount: 500 }, { accountPlanId: "energy_account", amount: 917.98 },
             { accountPlanId: "propaganda_account", amount: 50 },
           ] }),
@@ -466,6 +493,53 @@ try {
             { label: "Fundo de Propaganda", aliases: ["TAXA FPP"], cents: 5000, accountPlanId: "propaganda_account" },
           ] },
         } };
+        const scanned = await syntheticPdf([]);
+        const scanPath = `financial-inbox/${workspaceId}/${varianceId}/attachments/scanned.pdf`;
+        const scanFile = bucket.file(scanPath);
+        await scanFile.save(scanned, { contentType: "application/pdf" });
+        const archive = pepperAmountDocument(toReview);
+        assert.ok(archive);
+        const alternate = { storagePath: scanPath, sha256: sha(scanned), text: archive.text };
+        const sourcedRule = { ...amountRule, amountReview: revisedInput.amountReview };
+        const ocrInput = { ...hints, documentText: toReview.attachments[0]!.extractedHints!.documentText, confidence: "high" };
+        try {
+          ocrFixture = { ...ocrInput, documentText: ocrInput.documentText.replace("TAXA FPP 50,00", "TAXA FPP 51,00") };
+          assert.equal(await verifyPepperDocumentComposition(toReview, { ...archive, equivalents: [alternate] },
+            sourcedRule, billedCents), null);
+          ocrFixture = ocrInput;
+          assert.deepEqual(await verifyPepperDocumentComposition(toReview, { ...archive, equivalents: [alternate] },
+            sourcedRule, billedCents), [archive.sha256, alternate.sha256]);
+          assert.equal(await verifyPepperDocumentComposition(toReview, {
+            ...archive, equivalents: [{ ...alternate, sha256: "a".repeat(64) }],
+          }, sourcedRule, billedCents), null);
+        } finally {
+          ocrFixture = null;
+          await scanFile.delete();
+        }
+        await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
+          { ...expected, replaceOpenReviewVersion: existing.get("version") },
+          { ...revisedInput, amountReview: { ...revisedInput.amountReview, seriesKey: "outra-serie" } }), /A provisão/);
+        assert.equal(documentHistory, undefined);
+        await oldExpense.update({ unitId: "another_unit" });
+        await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
+          { ...expected, replaceOpenReviewVersion: existing.get("version") }, revisedInput), /não confirmou todas as rubricas/);
+        assert.equal(documentHistory, undefined);
+        await oldExpense.update({ unitId: null });
+        const goodAllocations = (await oldExpense.get()).get("accountAllocations");
+        await oldExpense.update({ accountAllocations: [{ accountPlanId: "condo_account", amount: 550 },
+          { accountPlanId: "energy_account", amount: 917.98 }, { accountPlanId: "propaganda_account", amount: null }] });
+        await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
+          { ...expected, replaceOpenReviewVersion: existing.get("version") }, revisedInput), /não confirmou todas as rubricas/);
+        assert.equal(documentHistory, undefined);
+        await oldExpense.update({ accountAllocations: goodAllocations });
+        beforeDocumentReply = () => oldExpense.update({ reviewedAt: new Date().toISOString() });
+        try {
+          await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
+            { ...expected, replaceOpenReviewVersion: existing.get("version") }, revisedInput), /histórico usado pela Pepper mudou/);
+          assert.equal((await reviewRef.get()).get("version"), existing.get("version"));
+        } finally {
+          beforeDocumentReply = null;
+        }
         rejectDocumentAnalysis = true;
         await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id,
           { ...expected, replaceOpenReviewVersion: existing.get("version") }, revisedInput), /não confirmou todas as rubricas/);
@@ -491,8 +565,8 @@ try {
         today, activeRules), null);
       const approvals = await settings.collection("events").where("type", "==", "PEPPER_INBOX_AMOUNT_RULE_APPROVED").get();
       const thisCharge = approvals.docs.filter(item => item.get("messageId") === toReview.id);
-      assert.equal(thisCharge.length, documentComponents ? 2 : 1);
-      assert.ok(thisCharge.some(item => item.get("expiredRuleFingerprints").length === 30));
+      assert.equal(thisCharge.length, 1);
+      assert.ok(thisCharge.some(item => item.get("expiredRuleFingerprints").length === (documentComponents ? 29 : 30)));
       const old = financialDbAdmin.batch();
       for (let index = 0; index < 50; index++) {
         old.set(settings.collection("pepperReviews").doc(`archived_${index}`), { status: "open", workspaceId });
@@ -510,7 +584,10 @@ try {
     assert.equal(Boolean((await listPepperReviews(operator, true)).find(item => item.id === toReview.id)?.amount), !documentComponents);
     const shown = (await listPepperReviews(operator, true, true)).find(item => item.id === toReview.id)?.amount;
     assert.ok(shown);
-    if (documentComponents) assert.deepEqual(shown.documentComponents?.map(item => item.cents), [50_000, 97_110, 5000]);
+    if (documentComponents) {
+      assert.deepEqual(shown.documentComponents?.map(item => item.cents), [50_000, 97_110, 5000]);
+      assert.equal(first.amount.documentBreakdown?.decision, "review");
+    }
     if (!changeFuture) {
       const cleanup = financialDbAdmin.batch();
       for (let index = 0; index < 50; index++) cleanup.delete(settings.collection("pepperReviews").doc(`archived_${index}`));

@@ -22,6 +22,7 @@ export type PepperAmountReview = {
   current: ForecastPreview; future: ForecastPreview[];
   additional?: { label: string; cents: number }[];
   documentBreakdown?: PepperDocumentBreakdown;
+  documentShasWithoutFpp?: string[];
 };
 
 function amountRule(rule: PepperRule): AmountRule {

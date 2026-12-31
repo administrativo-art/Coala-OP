@@ -1401,7 +1401,7 @@ async function main() {
     const manifest = await jsonFile(requireOption("manifest"));
     const response = await paymentCliFetch(`${COALA_URL}/api/financial/inbox/${encodeURIComponent(id)}/pepper-review`, {
       method: "POST", headers: { Authorization: `Bearer ${await commandToken(email)}`, "Content-Type": "application/json" },
-      body: JSON.stringify(manifest), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(45_000),
+      body: JSON.stringify(manifest), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(180_000),
     });
     if (!response.ok) {
       const payload = await paymentCliJson<{ error?: { message?: string } }>(response).catch(() => null);
