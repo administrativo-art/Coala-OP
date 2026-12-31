@@ -587,7 +587,10 @@ try {
     if (documentComponents) {
       assert.deepEqual(shown.documentComponents?.map(item => item.cents), [50_000, 97_110, 5000]);
       assert.equal(first.amount.documentBreakdown?.decision, "review");
+    } else if (!changeFuture) {
+      assert.deepEqual(shown.documentComponents?.map(item => item.cents), [55_000, 97_110]);
     }
+    if (!changeFuture) assert.equal(shown.current.fixedCents + shown.current.variableCents, plannedCents);
     if (!changeFuture) {
       const cleanup = financialDbAdmin.batch();
       for (let index = 0; index < 50; index++) cleanup.delete(settings.collection("pepperReviews").doc(`archived_${index}`));
@@ -612,6 +615,9 @@ try {
       ...input, documentComponentsConfirmed: undefined,
     }), /Confira a composição/);
     if (!changeFuture) {
+      await assert.rejects(answerPepperReview(operator, toReview.id, {
+        ...input, fixedCents: input.fixedCents + 1, variableCents: input.variableCents - 1,
+      }), /Confira a composição/);
       await assert.rejects(answerPepperReview(operator, toReview.id, {
         ...input, fixedCents: 60_000, variableCents: 92_110,
         futureFrom: futureMonth, futureEvidence: "itemized_bill",

@@ -39,7 +39,8 @@ function documentedLine(section: string, aliases: string[]): DocumentLine | null
 }
 
 export function hasPepperDocumentFpp(text: string, equivalentTexts: string[] = []) {
-  return [text, ...equivalentTexts].some(version => /\b(?:FPP|FUNDO DE PROPAGANDA)\b/.test(demonstrative(version)));
+  return [text, ...equivalentTexts].some(version => /\b(?:F[.\s]*P[.\s]*P|FUNDO\s+DE\s+PROPAGANDA)\b/
+    .test(version.toUpperCase().replace(/[-\u00ad]\s*\r?\n\s*/g, "")));
 }
 
 export function pepperDocumentComponents(text: string, total: number, rule: DocumentRule): DocumentLine[] | null {

@@ -140,7 +140,8 @@ export async function verifyPepperLegacyComposition(message: FinancialInboxMessa
   const evidence = verified.map(file => hasPepperDocumentFpp(file.text) ? null : pepperDocumentComponents(file.text, total, twoRubrics));
   const [primary] = evidence;
   return primary && evidence.every(lines => lines?.every((line, index) => line.cents === primary[index]?.cents))
-    ? verified.map(file => file.sha256) : null;
+    ? { documentShas: verified.map(file => file.sha256), fixedCents: primary[0]!.cents, variableCents: primary[1]!.cents }
+    : null;
 }
 
 export async function verifiedAmountDocument(message: FinancialInboxMessage, checkBytes: boolean) {
@@ -208,7 +209,7 @@ export function writePepperAmountReview(transaction: FirebaseFirestore.Transacti
     && review.ruleFingerprint === fingerprint && review.documentSha256 === documentSha256
     && review.amount && samePepperAmountPreview(review.amount, preview)
     && JSON.stringify(review.amount.documentBreakdown) === JSON.stringify(preview.documentBreakdown)
-    && JSON.stringify(review.amount.documentShasWithoutFpp) === JSON.stringify(preview.documentShasWithoutFpp)) return review;
+    && JSON.stringify(review.amount.printedAmounts) === JSON.stringify(preview.printedAmounts)) return review;
   const next: StoredReview = {
     workspaceId: message.workspaceId, unitId: rule.unitId, ruleId: rule.id, ruleFingerprint: fingerprint,
     messageUpdatedAt: message.updatedAt, status: "open", pendingField: "amount", description: preview.forecastDescription,
@@ -252,8 +253,8 @@ export async function openPepperAmountReview(message: FinancialInboxMessage, can
         approval.documentComponents, analysis, document.equivalents.map(file => file.text))) return null;
       preview.documentBreakdown = analysis;
     } else if (rule.inboxApproval) {
-      if (previous?.ruleFingerprint !== fingerprint || !pepperDocumentHashesMatch(document, previous.amount?.documentShasWithoutFpp)) return null;
-      preview.documentShasWithoutFpp = previous.amount?.documentShasWithoutFpp;
+      if (previous?.ruleFingerprint !== fingerprint || !pepperDocumentHashesMatch(document, previous.amount?.printedAmounts?.documentShas)) return null;
+      preview.printedAmounts = previous.amount?.printedAmounts;
     }
     return writePepperAmountReview(transaction, current, message, latest, document.sha256, preview);
   });
@@ -288,6 +289,7 @@ export async function listPepperReviews(actor: ServerUserContext, supportsAmount
     if (!review || review.status !== "open" || review.workspaceId !== actor.workspace_id || !rule || !canExecutePepperRule(globalEnabled, rule, doc.id)
       || review.pendingField === "amount" && (!supportsAmount || !review.amount)
       || rule.amountReview?.documentComponents && (!supportsDocumentComponents || !review.amount?.documentBreakdown)
+      || rule.inboxApproval && !rule.amountReview?.documentComponents && !review.amount?.printedAmounts
       || !canAccessUnit(actor.userDoc, review.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) return [];
     return [review];
   });
@@ -303,15 +305,21 @@ export async function listPepperReviews(actor: ServerUserContext, supportsAmount
     const { id, version, description, pendingField, competence, centers } = review;
     const amount = review.amount;
     const registered = rules.get(review.ruleFingerprint)?.amountReview?.fixedChangeEvidence;
+    const printed = amount?.documentBreakdown ? {
+      fixedCents: amount.documentBreakdown.lines[0]!.cents, variableCents: amount.documentBreakdown.lines[1]!.cents,
+    } : amount?.printedAmounts;
     const publicComponents = ({ competence, fixedCents, variableCents }: PepperAmountReview["current"]) =>
       ({ competence, fixedCents, variableCents });
     return [{ id, version, description, pendingField, competence, centers, ...(amount && pendingField === "amount" ? {
       amount: { billedCents: amount.billedCents, dueDate: amount.dueDate, fixedLabel: amount.fixedLabel,
-        variableLabel: amount.variableLabel, current: publicComponents(amount.current), future: amount.future.map(publicComponents),
-        ...(amount.documentBreakdown ? {
+        variableLabel: amount.variableLabel, current: publicComponents({
+          ...amount.current,
+          fixedCents: amount.current.fixedCents + (amount.additional ?? []).reduce((sum, item) => sum + item.cents, 0),
+        }), future: amount.future.map(publicComponents),
+        ...(supportsDocumentComponents && printed ? {
           documentComponents: [
-            { label: amount.fixedLabel, cents: amount.documentBreakdown.lines[0]!.cents },
-            { label: amount.variableLabel, cents: amount.documentBreakdown.lines[1]!.cents },
+            { label: amount.fixedLabel, cents: printed.fixedCents },
+            { label: amount.variableLabel, cents: printed.variableCents },
             ...(amount.additional ?? []),
           ],
         } : {}),
@@ -369,7 +377,7 @@ export async function answerPepperReview(actor: ServerUserContext, id: string, a
         || !samePepperDocumentBreakdown(document.text, candidate.amountCents, components,
           review.amount.documentBreakdown, document.equivalents.map(file => file.text))
         || !(await Promise.all(document.equivalents.map(async file => Boolean(await verifiedReviewPdf(file))))).every(Boolean)
-        : activeRule.inboxApproval && (!pepperDocumentHashesMatch(document, review.amount.documentShasWithoutFpp)
+        : activeRule.inboxApproval && (!pepperDocumentHashesMatch(document, review.amount.printedAmounts?.documentShas)
           || hasPepperDocumentFpp(document.text, document.equivalents.map(file => file.text)))) {
         throw fail("PEPPER_REVIEW_DOCUMENT_COMPONENTS_REQUIRED", "CONFLICT", "A cobrança precisa de uma revisão com as rubricas do demonstrativo.");
       }

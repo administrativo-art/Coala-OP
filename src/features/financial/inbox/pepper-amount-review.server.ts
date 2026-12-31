@@ -22,7 +22,7 @@ export type PepperAmountReview = {
   current: ForecastPreview; future: ForecastPreview[];
   additional?: { label: string; cents: number }[];
   documentBreakdown?: PepperDocumentBreakdown;
-  documentShasWithoutFpp?: string[];
+  printedAmounts?: { documentShas: string[]; fixedCents: number; variableCents: number };
 };
 
 function amountRule(rule: PepperRule): AmountRule {
@@ -194,6 +194,8 @@ export function validPepperAmountAnswer(preview: PepperAmountReview, answer: Pep
   if (components && (answer.documentComponentsConfirmed !== true
     || answer.fixedCents !== preview.documentBreakdown?.lines[0]?.cents
     || answer.variableCents !== preview.documentBreakdown?.lines[1]?.cents)) return false;
+  if (rule.inboxApproval && !components && (answer.fixedCents !== preview.printedAmounts?.fixedCents
+    || answer.variableCents !== preview.printedAmounts?.variableCents)) return false;
   if (answer.fixedCents + answer.variableCents + additionalCents !== preview.billedCents
     || rule.customerAccount === null && answer.identityEvidence !== rule.amountReview.identityAnchor?.kind
     || Math.abs(answer.fixedCents - preview.current.fixedCents) > rule.amountReview.maxDifferenceCents

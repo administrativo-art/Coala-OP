@@ -103,7 +103,7 @@ export async function executePepperInbox(message: FinancialInboxMessage, candida
           || !pepperDocumentHashesMatch(document, preview.documentBreakdown.documentShas)
           || !samePepperDocumentBreakdown(document.text, candidate.amountCents, components,
             preview.documentBreakdown, document.equivalents.map(file => file.text))
-          : approvedRule.inboxApproval && (!pepperDocumentHashesMatch(document, preview.documentShasWithoutFpp)
+          : approvedRule.inboxApproval && (!pepperDocumentHashesMatch(document, preview.printedAmounts?.documentShas)
             || hasPepperDocumentFpp(document.text, document.equivalents.map(file => file.text))))
         || !validPepperAmountAnswer(preview, answer, approvedRule)) throw new Error("PEPPER_AMOUNT_CONFIRMATION_REQUIRED");
       amountReview = { preview, answer, allocations: [

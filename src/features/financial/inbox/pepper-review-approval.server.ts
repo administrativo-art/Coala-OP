@@ -54,11 +54,13 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
   ).catch(() => { throw forecastConflict(); });
   const documentShas = components
     ? await verifyPepperDocumentComposition(message, document, rule, candidate.amountCents)
+    : null;
+  const printedAmounts = components ? null
     : await verifyPepperLegacyComposition(message, document, rule, candidate.amountCents, preflight.preview);
-  if (!documentShas) {
+  if (!documentShas && !printedAmounts) {
     throw conflict("PEPPER_APPROVAL_DOCUMENT_CONTENT", "A leitura das vias arquivadas não confirmou todas as rubricas e a identidade da cobrança.");
   }
-  const analysis = components
+  const analysis = documentShas
     ? await analyzePepperDocument({ workspaceId, text: document.text, competence: candidate.competence,
       total: candidate.amountCents, rule, documentShas }).catch(() => null)
     : null;
@@ -100,7 +102,7 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
       throw conflict("PEPPER_APPROVAL_CASE_CHANGED", "A revisão já foi respondida. Consulte a cobrança antes de continuar.");
     }
     if (analysis) preview.documentBreakdown = analysis;
-    else preview.documentShasWithoutFpp = documentShas;
+    else if (printedAmounts) preview.printedAmounts = printedAmounts;
     if (existing && pepperRuleFingerprint(existing) === fingerprint) {
       return writePepperAmountReview(transaction, review, message, candidate, document.sha256, preview);
     }
