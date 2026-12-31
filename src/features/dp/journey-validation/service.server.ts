@@ -30,6 +30,8 @@ const SHIFT_DEFINITION_LIMIT = 500;
 const FIRESTORE_IN_LIMIT = 30;
 const DRAFT_EDIT_LIMIT = 500;
 const VACATION_LIMIT = 1_000;
+// Cada participante expande os cinco filtros e as ordenações na forma disjuntiva da consulta.
+const VACATION_USER_BATCH_SIZE = 12;
 
 function stringValue(value: unknown) {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -97,7 +99,7 @@ async function loadJourneyCandidates() {
 async function loadApprovedVacations(userIds: string[], from: string, to: string) {
   const approvedVacations = new Map<string, DPJourneyVacationRange[]>();
   let remaining = VACATION_LIMIT;
-  for (const userChunk of chunks(userIds, FIRESTORE_IN_LIMIT)) {
+  for (const userChunk of chunks(userIds, VACATION_USER_BATCH_SIZE)) {
     const snapshot = await dbAdmin.collection('dp_vacations')
       .where('userId', 'in', userChunk)
       .where('status', '==', 'APPROVED').where('recordType', '==', 'gozo')

@@ -266,8 +266,14 @@ test('validação da escala usa apenas o gozo aprovado do participante para disp
   await cleanup();
   const pending = dbAdmin.collection('dp_vacations').doc('journey-simulation-pending-vacation');
   const allowance = dbAdmin.collection('dp_vacations').doc('journey-simulation-allowance');
+  const additionalUsers = Array.from({ length: 12 }, (_, index) => `${ids.alice}-extra-${String(index).padStart(2, '0')}`);
+  const additionalRecords = additionalUsers.map(userId => ({
+    userId, user: dbAdmin.collection('users').doc(userId), vacation: dbAdmin.collection('dp_vacations').doc(userId),
+  }));
   t.after(async () => {
-    await Promise.all([pending.delete(), allowance.delete()]);
+    await Promise.all([pending.delete(), allowance.delete(),
+      ...additionalRecords.flatMap(({ user, vacation }) => [user.delete(), vacation.delete()]),
+    ]);
     await cleanup();
   });
   const batch = dbAdmin.batch();
@@ -280,17 +286,23 @@ test('validação da escala usa apenas o gozo aprovado do participante para disp
     weeklyRest: { placement: 'schedule', maxConsecutiveWorkDays: 5, distribution: 'weekly', sundayCadenceWeeks: 2 },
   });
   batch.set(dbAdmin.collection('dp_schedules').doc(ids.currentSchedule), {
-    name: 'Janeiro de 2027', year: 2027, month: 1, unitId: ids.primaryUnit, shiftCount: 3,
+    name: 'Janeiro de 2027', year: 2027, month: 1, unitId: ids.primaryUnit, shiftCount: (additionalUsers.length + 1) * 3,
   });
   batch.set(dbAdmin.collection('dp_schedules').doc(ids.previousSchedule), {
-    name: 'Dezembro de 2026', year: 2026, month: 12, unitId: ids.supportUnit, shiftCount: 2,
+    name: 'Dezembro de 2026', year: 2026, month: 12, unitId: ids.supportUnit, shiftCount: (additionalUsers.length + 1) * 2,
   });
-  addShift(batch, ids.previousSchedule, ids.alice, '2026-12-27', 'day_off', ids.supportUnit);
-  addShift(batch, ids.previousSchedule, ids.alice, '2026-12-28', 'day_off', ids.supportUnit);
-  addShift(batch, ids.currentSchedule, ids.alice, '2027-01-01', 'day_off');
-  addShift(batch, ids.currentSchedule, ids.alice, '2027-01-02', 'work');
-  addShift(batch, ids.currentSchedule, ids.alice, '2027-01-03', 'work');
   const period = { userId: ids.alice, startDate: '2027-01-04', endDate: '2027-02-02' };
+  for (const { userId, user, vacation } of additionalRecords) {
+    batch.set(user, { username: userId, isActive: true, unitId: ids.primaryUnit, unitIds: [ids.primaryUnit] });
+    batch.set(vacation, { ...period, userId, recordType: 'gozo', status: 'APPROVED' });
+  }
+  for (const userId of [ids.alice, ...additionalUsers]) {
+    addShift(batch, ids.previousSchedule, userId, '2026-12-27', 'day_off', ids.supportUnit);
+    addShift(batch, ids.previousSchedule, userId, '2026-12-28', 'day_off', ids.supportUnit);
+    addShift(batch, ids.currentSchedule, userId, '2027-01-01', 'day_off');
+    addShift(batch, ids.currentSchedule, userId, '2027-01-02', 'work');
+    addShift(batch, ids.currentSchedule, userId, '2027-01-03', 'work');
+  }
   batch.set(pending, { ...period, recordType: 'gozo', status: 'DRAFT' });
   batch.set(allowance, { ...period, recordType: 'venda', status: 'APPROVED' });
   await batch.commit();
@@ -299,13 +311,14 @@ test('validação da escala usa apenas o gozo aprovado do participante para disp
   const withoutGozo = await validate();
   assert.equal(withoutGozo.issues.filter((issue) => issue.blocking && issue.code === 'WEEKLY_REST_MISSING').length, 4);
   assert.equal(withoutGozo.issues.filter((issue) => issue.blocking && issue.code === 'SUNDAY_REST_MISSING').length, 4);
+  assert.deepEqual(withoutGozo.people[additionalUsers.at(-1)].restSummary.weeks.map(week => week.required), [2, 0, 0, 0, 0]);
 
   await pending.update({ status: 'APPROVED' });
   const approved = await validate();
   assert.equal(approved.issues.filter((issue) => issue.blocking).length, 0);
   assert.deepEqual(approved.people[ids.alice].restSummary.monthRestDates, ['2027-01-01']);
   assert.deepEqual(approved.people[ids.alice].restSummary.weeks.map((week) => week.required), [2, 0, 0, 0, 0]);
-  assert.equal((await dbAdmin.collection('dp_schedules').doc(ids.currentSchedule).collection('shifts').get()).size, 3);
+  assert.equal((await dbAdmin.collection('dp_schedules').doc(ids.currentSchedule).collection('shifts').get()).size, (additionalUsers.length + 1) * 3);
 
   await pending.update({ status: 'CANCELLED' });
   const cancelled = await validate();
