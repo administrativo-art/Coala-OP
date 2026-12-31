@@ -5,6 +5,8 @@ import { financialDateKey, financialMonthKey, isValidFinancialDateIso } from "..
 import { bankSlipAmountCents, normalizePaymentBarcode } from "./parser";
 import { paymentBarcodeHash } from "./document-identity";
 import { hasVerifiedInboxSender } from "./triage-policy";
+import { storedInboxBoletoPdfs } from "./existing-expense-boleto";
+import { assessLinkedBoletoVersions } from "./linked-boleto-versions";
 import type { FinancialInboxMessage } from "./types";
 
 export const PEPPER_ACTOR = { uid: "system:financial-inbox-pepper", email: null, name: "Pepper Potts" } as const;
@@ -94,8 +96,13 @@ export function pepperAmountDocument(message: FinancialInboxMessage) {
     && file.extractedHints?.amountCents === message.classification.amountCents && file.extractedHints?.dueDate === message.classification.dueDate
     && digits(file.extractedHints?.supplierTaxId) === digits(message.classification.billingIdentity?.supplierTaxId)
     && digits(file.extractedHints?.customerAccount) === digits(message.classification.billingIdentity?.customerAccount));
+  const first = proven[0];
+  const linkedVersions = first?.sourceType === "link" && first.sourceFingerprint
+    ? storedInboxBoletoPdfs(message).filter(file => file.sourceType === "link" && file.sourceFingerprint === first.sourceFingerprint) : [];
+  if (linkedVersions.length > 1 && assessLinkedBoletoVersions(message, linkedVersions) !== "equivalent") return null;
+  const oneBoleto = proven.length === 1 || (linkedVersions.length > 1 && proven.every(file => linkedVersions.includes(file)));
   const deterministic = proven.length === 0 && files.length === 1 && !files[0]?.extractedHints && files[0]?.extractionStatus === "extracted";
-  const file = proven.length === 1 ? proven[0] : deterministic ? files[0] : null;
+  const file = oneBoleto ? first : deterministic ? files[0] : null;
   return file?.storagePath && file.sha256 ? { storagePath: file.storagePath, sha256: file.sha256,
     text: file.extractedHints?.documentText ?? "", needsTextVerification: deterministic } : null;
 }

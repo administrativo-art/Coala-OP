@@ -7,7 +7,8 @@ import {
   readCanonicalExpenseBoleto,
   storedInboxPdfHashes,
 } from "../../src/features/financial/inbox/existing-expense-boleto";
-import type { FinancialInboxClassification, FinancialInboxMessage } from "../../src/features/financial/inbox/types";
+import { assessLinkedBoletoVersions } from "../../src/features/financial/inbox/linked-boleto-versions";
+import type { FinancialInboxAttachment, FinancialInboxDocumentHints, FinancialInboxClassification, FinancialInboxMessage } from "../../src/features/financial/inbox/types";
 import type { BarcodeBankPaymentRequest } from "../../src/features/financial/payment-requests/types";
 import { boletoFixture } from "../helpers/boleto-fixture";
 
@@ -67,4 +68,39 @@ test("um PDF sem hash junto de um PDF conhecido permanece ambíguo", () => {
   const message = { attachments: [pdf, { ...pdf, sha256: null }] } as FinancialInboxMessage;
   assert.deepEqual(storedInboxPdfHashes(message), [sha256, null]);
   assert.deepEqual(storedInboxPdfHashes({ ...message, attachments: [message.attachments[0], message.attachments[0]] }), [sha256]);
+});
+
+test("versões do mesmo link exigem evidência individual e concordância financeira", () => {
+  const message = { id: "fixture", workspaceId: "coala", provider: "resend" } as const;
+  const hints = {
+    barcode, amountCents, dueDate, competence: "2026-12",
+    documentText: "Pagador 000.000.000-00",
+    supplierTaxId: "11222333000181", supplierName: "Fornecedor Teste", serviceNumbers: [],
+    customerAccount: null, contractNumber: null, serviceType: null, confidence: "high",
+  } satisfies FinancialInboxDocumentHints;
+  const first = {
+    id: "v1", filename: "boleto.pdf", contentType: "application/pdf", size: 100, contentDisposition: null,
+    storagePath: "financial-inbox/coala/fixture/linked/v1.pdf", sha256, archiveStatus: "stored",
+    sourceFingerprint: "d".repeat(64), sourceType: "link", extractedHints: hints,
+  } satisfies FinancialInboxAttachment;
+  const second = {
+    ...first, id: "v2", storagePath: "financial-inbox/coala/fixture/linked/v2.pdf", sha256: "b".repeat(64),
+  };
+  assert.equal(assessLinkedBoletoVersions(message, [first, second]), "equivalent");
+  assert.equal(assessLinkedBoletoVersions(message, [second, first]), "equivalent");
+  assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, extractedHints: null }]), "needs_extraction");
+  assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, sourceFingerprint: "e".repeat(64) }]), "ambiguous");
+  assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, storagePath: "financial-inbox/other/fixture/linked/v2.pdf" }]), "ambiguous");
+  assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, sha256: null }]), "ambiguous");
+  for (const change of [
+    { barcode: boletoFixture(dueDate, amountCents + 1), amountCents: amountCents + 1 },
+    { barcode: "1".repeat(47) },
+    { amountCents: amountCents + 1 },
+    { dueDate: "2026-12-16" },
+    { supplierTaxId: "00000000000191" },
+    { documentText: "Pagador 111.111.111-11" },
+    { documentText: barcode + "\n" + boletoFixture(dueDate, amountCents + 1) },
+  ]) {
+    assert.equal(assessLinkedBoletoVersions(message, [first, { ...second, extractedHints: { ...hints, ...change } }]), "ambiguous");
+  }
 });

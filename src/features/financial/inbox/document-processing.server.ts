@@ -8,9 +8,10 @@ import { extractFinancialDocument, FINANCIAL_DOCUMENT_EXTRACTION_VERSION } from 
 import { mobileOpenAiModel } from "./mobile-openai-models.server";
 import { shouldUseFinancialDocumentAi } from "./document-ai-policy";
 import { archiveFinancialInboxLinkedDocuments } from "./linked-document-resolver.server";
+import { storedInboxBoletoPdfs } from "./existing-expense-boleto";
+import { assessLinkedBoletoVersions, MAX_FINANCIAL_INBOX_DOCUMENTS_TO_ANALYZE } from "./linked-boleto-versions";
 import type { FinancialInboxAttachment, FinancialInboxDocumentHints, FinancialInboxMessage } from "./types";
 
-const MAX_DOCUMENTS_TO_ANALYZE = 5;
 const MAX_COMBINED_TEXT = 120_000;
 
 function textSidecarPath(attachment: FinancialInboxAttachment) {
@@ -106,7 +107,7 @@ export async function prepareFinancialInboxDocuments(
       results.push({ attachment, text: "", hints: attachment.destination?.kind === "non_asset_invoice" ? null : attachment.extractedHints ?? null });
       continue;
     }
-    if (analyzedDocuments >= MAX_DOCUMENTS_TO_ANALYZE) {
+    if (analyzedDocuments >= MAX_FINANCIAL_INBOX_DOCUMENTS_TO_ANALYZE) {
       results.push({ attachment, text: "", hints: attachment.extractedHints ?? null });
       continue;
     }
@@ -129,8 +130,13 @@ export async function prepareFinancialInboxDocuments(
     }
   }
   const attachments = results.map((result) => result.attachment);
-  const documentText = results.map((result) => result.text).filter(Boolean).join("\n\n").slice(0, MAX_COMBINED_TEXT);
-  const hints = results.map((result) => result.hints).filter((hint): hint is FinancialInboxDocumentHints => Boolean(hint));
+  const boletoFiles = storedInboxBoletoPdfs({ ...message, attachments });
+  const primary = assessLinkedBoletoVersions(message, boletoFiles) === "equivalent" ? boletoFiles[0] : undefined;
+  const evidence = primary
+    ? results.filter(result => result.attachment === primary || !boletoFiles.includes(result.attachment))
+    : results;
+  const documentText = evidence.map(result => result.text).filter(Boolean).join("\n\n").slice(0, MAX_COMBINED_TEXT);
+  const hints = evidence.map(result => result.hints).filter((hint): hint is FinancialInboxDocumentHints => Boolean(hint));
   const extractionFailures = attachments.filter((attachment) => attachment.extractionStatus === "failed").length;
   const needsOcr = attachments.filter((attachment) => attachment.extractionStatus === "needs_ocr").length;
   const passwordRequired = attachments.filter((attachment) => attachment.extractionStatus === "password_required").length;

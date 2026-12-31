@@ -181,6 +181,33 @@ test("API E2E: anexa PDF, prepara uma ordem, preserva competência e bloqueia du
   assert.equal(generic.status, 409);
   assert.equal((await inbox.doc(noProof).get()).get("paymentRequestId"), undefined);
 
+  const versioned = inbox.doc("inbox-boleto-link-versions");
+  const versionedPath = "financial-inbox/coala/" + versioned.id + "/linked/";
+  await seedReceived(versioned.id);
+  const originalFile = (await versioned.get()).get("attachments")[0];
+  const versionedHints = {
+    ...classifyFinancialEmail({ subject: "Boleto" }).classification,
+    barcode: boletoFixture(dueDate, 300000), dueDate, amountCents: 300000,
+  };
+  const compatiblePdf = Buffer.concat([pdf, Buffer.from("\\n% outra versao do mesmo link\\n")]);
+  await Promise.all([
+    bucket.file(versionedPath + "original.pdf").save(pdf, { contentType: "application/pdf" }),
+    bucket.file(versionedPath + "updated.pdf").save(compatiblePdf, { contentType: "application/pdf" }),
+  ]);
+  const originalVersion = { ...originalFile, sourceType: "link", sourceFingerprint: "c".repeat(64),
+    storagePath: versionedPath + "original.pdf", sha256, extractedHints: versionedHints };
+  const updatedVersion = { ...originalVersion, id: "updated", storagePath: versionedPath + "updated.pdf",
+    sha256: createHash("sha256").update(compatiblePdf).digest("hex"), size: compatiblePdf.length };
+  await versioned.update({ attachments: [updatedVersion, originalVersion] });
+  assert.equal((await recognize(versioned.id, { ...treatment, sha256: updatedVersion.sha256 })).status, 409);
+  const versionProof = await recognize(versioned.id);
+  assert.equal(versionProof.status, 200, await versionProof.clone().text());
+  assert.equal((await versionProof.json()).paymentRequestId, requestRef.id);
+  await versioned.update({ attachments: [
+    { ...updatedVersion, extractedHints: { ...versionedHints, dueDate: "2099-01-01" } }, originalVersion,
+  ] });
+  assert.equal((await recognize(versioned.id)).status, 409);
+
   const ambiguousRef = financial.collection("expenseBoletoAttachments").doc("ambiguous");
   await ambiguousRef.set({ ...before.attachment });
   assert.equal((await recognize(primary)).status, 409);
