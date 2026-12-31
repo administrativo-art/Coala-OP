@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.coalaone.go.data.ApiRepository
 import com.coalaone.go.data.PepperAllocation
@@ -25,17 +26,21 @@ import com.coalaone.go.data.PepperAmountReply
 import com.coalaone.go.data.PepperReview
 import com.coalaone.go.data.PepperReviewAnswer
 import com.coalaone.go.data.PepperReviewReply
+import com.coalaone.go.data.PepperReviewResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 @HiltViewModel
-class PepperReviewsViewModel @Inject constructor(private val repository: ApiRepository) : FeedbackViewModel() {
+class PepperReviewsViewModel @Inject constructor(
+    private val repository: ApiRepository, private val saved: SavedStateHandle,
+) : FeedbackViewModel() {
     private val reviewsMutable = MutableStateFlow<List<PepperReview>>(emptyList())
     val reviews = reviewsMutable.asStateFlow()
     private val noticeMutable = MutableStateFlow<String?>(null)
     val notice = noticeMutable.asStateFlow()
+    val preparedPayment = saved.getStateFlow<String?>("preparedPayment", null)
     private val documentMutable = MutableStateFlow<ByteArray?>(null)
     val document = documentMutable.asStateFlow()
 
@@ -48,22 +53,27 @@ class PepperReviewsViewModel @Inject constructor(private val repository: ApiRepo
 
     fun answer(review: PepperReview, allocation: List<PepperAllocation>) = run {
         val result = repository.api.answerPepperReview(PepperReviewReply(review.id, PepperReviewAnswer(review.version, allocation)))
-        reviewsMutable.value = reviewsMutable.value.filterNot { it.id == review.id }
-        noticeMutable.value = if (result.status == "prepared") {
-            "Rateio salvo. Solicitação na fila do Financeiro."
-        } else {
-            "Rateio salvo. A conclusão da cobrança está pendente."
-        }
+        finishReview(review, result, "Rateio salvo.")
     }
 
     fun answerAmount(review: PepperReview, answer: PepperAmountAnswer) = run {
         val result = repository.api.answerPepperAmount(PepperAmountReply(review.id, answer))
+        finishReview(review, result, "Boleto confirmado.")
+    }
+
+    private fun finishReview(review: PepperReview, result: PepperReviewResult, confirmation: String) {
         reviewsMutable.value = reviewsMutable.value.filterNot { it.id == review.id }
-        noticeMutable.value = if (result.status == "prepared") {
-            "Ajuste confirmado. Solicitação na fila do Financeiro."
+        if (result.status == "prepared") {
+            saved["preparedPayment"] = result.paymentRequestId
+            noticeMutable.value = "$confirmation Pagamento pronto para autorização."
         } else {
-            "Confirmação registrada. A conclusão da cobrança está pendente."
+            noticeMutable.value = "$confirmation A Pepper ainda está preparando o pagamento."
         }
+    }
+
+    fun closePreparedPayment() {
+        saved["preparedPayment"] = null
+        noticeMutable.value = null
     }
 }
 
@@ -74,15 +84,32 @@ internal fun pepperPercentageBasisPoints(value: String): Int? {
 }
 
 @Composable
-internal fun PepperReviewsScreen(vm: PepperReviewsViewModel, focus: String?, onBack: () -> Unit) {
+internal fun PepperReviewsScreen(
+    vm: PepperReviewsViewModel, paymentsVm: PaymentsViewModel, focus: String?,
+    onBack: () -> Unit, onOpenPayments: () -> Unit,
+) {
     val reviews by vm.reviews.collectAsStateWithLifecycle()
     val feedback by vm.feedback.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
     val pdf by vm.document.collectAsStateWithLifecycle()
+    val prepared by vm.preparedPayment.collectAsStateWithLifecycle()
+    val order = prepared
+    if (order != null) {
+        PaymentsScreen(paymentsVm, {
+            vm.closePreparedPayment()
+            if (reviews.isEmpty()) onBack()
+        }, initialPaymentId = order)
+        return
+    }
     LaunchedEffect(vm) { vm.refresh() }
     Page("Pendências da Caixa", feedback, onBack = onBack, onRefresh = { vm.refresh() }) {
-        notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        if (reviews.isEmpty() && !feedback.busy && feedback.error == null) {
+        notice?.let {
+            CardBlock {
+                Text(it, style = MaterialTheme.typography.bodyMedium)
+                Action("Ver pagamentos", secondary = true, onClick = onOpenPayments)
+            }
+        }
+        if (reviews.isEmpty() && notice == null && !feedback.busy && feedback.error == null) {
             Text("Nenhuma cobrança aguarda sua resposta.", style = MaterialTheme.typography.bodyMedium)
         }
         reviews.sortedBy { it.id != focus }.forEach { review ->

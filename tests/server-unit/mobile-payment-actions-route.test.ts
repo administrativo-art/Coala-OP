@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as zod from "zod";
+import * as preflight from "../../src/features/financial/payment-requests/barcode-bank-preflight";
 import * as view from "../../src/features/financial/payment-requests/mobile-view";
 import { serverModuleLoader } from "../helpers/load-server-module";
 
@@ -28,6 +29,7 @@ function harness() {
     "@/lib/security/secure-route.server": { secureRoute: ({ enforcer }: any, handler: any) => async (request: Request, routeContext: unknown) =>
       handler({ security: await enforcer.enforce({ request, routeContext }) }) },
     "./mobile-view": view,
+    "./barcode-bank-preflight": preflight,
     "@/features/financial/payment-requests/mobile-context.server": { loadMobileLinkedExpense: async () => null, loadMobilePayeeNames: async () => new Map() },
     "@/features/financial/payment-requests/mobile-boleto.server": { loadMobileBoletoDocument: async () => null,
       readMobileBoletoDocument: async () => null,
@@ -39,8 +41,9 @@ function harness() {
         if (state.fail) throw new Error("banco");
         return { ...state.resource, status: "ready_to_submit" };
       },
-      submitPaymentRequest: async (_id: string, _actor: unknown, _reserve: unknown, _send: unknown, options: { versionCheck: Guard }) => {
-        checkAtWrite(options?.versionCheck); state.calls.push("submit");
+      submitPaymentRequest: async (_id: string, _actor: unknown, _reserve: unknown, _send: unknown, options: { versionCheck: Guard; requireClearMobileBoleto?: true }) => {
+        assert.equal(options.requireClearMobileBoleto, true);
+        checkAtWrite(options.versionCheck); state.calls.push("submit");
         if (state.fail) throw new Error("banco");
         return { ...state.resource, status: "awaiting_bank_approval" };
       },

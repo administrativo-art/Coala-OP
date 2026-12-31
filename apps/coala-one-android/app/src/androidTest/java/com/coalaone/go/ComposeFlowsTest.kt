@@ -40,6 +40,21 @@ class ComposeFlowsTest {
         compose.onNodeWithContentDescription("Ocultar senha").performClick()
         assertNotEquals("senha-local", renderedPassword())
     }
+    @Test fun confirmedBoletoContinuesToBankCheckAndExplicitFinalSend() {
+        compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
+        compose.openFromMenu("Pendências da Caixa")
+        compose.onNodeWithText("Confirmar este boleto").performScrollTo().performClick()
+        compose.onAllNodesWithText("Administradora de simulação").onFirst().assertExists()
+        compose.onNodeWithText("Nenhuma cobrança aguarda sua resposta.").assertDoesNotExist()
+        compose.onNodeWithText("Consultar no Inter").assertDoesNotExist()
+        compose.onNodeWithText("Autorizar", substring = false).assertDoesNotExist()
+        compose.onNodeWithText("Confirmar envio ao Inter").assertDoesNotExist()
+        compose.onNodeWithText("Enviar boleto").performClick()
+        compose.onNodeWithText("Confirmar envio ao Inter").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Autorizado e enviado ao banco. Confira a situação.").assertExists()
+        compose.onNodeWithText("Acompanhamento do pagamento").assertExists()
+    }
+
     @Test fun simulatedStockCountCompletesAndCancellationRequiresConfirmation() {
         compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
         compose.openFromMenu("Contagem de estoque")

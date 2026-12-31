@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canViewMobilePayments, canViewMobileExpense, mobileAsoRequestedOn, mobileBoletoCnpj, mobileDocument, mobileExpenseContext, mobileGroup, mobileLinkedExpense, mobilePaymentsFor, mobileRegistryNames, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
+import { canAuthorizeAndSubmitMobileBoleto, canViewMobilePayments, canViewMobileExpense, mobileAsoRequestedOn, mobileBoletoCnpj, mobileDocument, mobileExpenseContext, mobileGroup, mobileLinkedExpense, mobilePaymentsFor, mobileRegistryNames, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
 import type { BankPaymentRequest } from '../../src/features/financial/payment-requests/types';
 
 const boleto = {
@@ -139,4 +139,18 @@ test("dados da despesa só para quem vê despesas, e o fornecedor só em boleto"
   const context = { units: [], category: null, competence: null, supplier: "Pessoa Sintética" };
   assert.equal(toMobilePayment({ ...boleto, paymentRail: "pix", barcodeSnapshot: undefined } as unknown as BankPaymentRequest, context).supplier, null);
   assert.equal(toMobilePayment(boleto, context).supplier, "Pessoa Sintética");
+});
+
+test('a ação contínua de boleto só aparece com as duas alçadas e o Inter configurado', () => {
+  const waiting = { ...boleto, status: 'awaiting_financial_authorization' as const };
+  const context = { today: '2026-12-29', interConfigured: true };
+  const user = (authorize: boolean, submit: boolean) => ({
+    permissions: { financial: { view: true, paymentRequests: { view: true, authorize, submit } } },
+  });
+  assert.equal(canAuthorizeAndSubmitMobileBoleto(waiting, user(true, true), context), true);
+  assert.equal(canAuthorizeAndSubmitMobileBoleto(waiting, user(true, false), context), false);
+  assert.equal(canAuthorizeAndSubmitMobileBoleto(waiting, user(false, true), context), false);
+  assert.equal(canAuthorizeAndSubmitMobileBoleto(waiting, user(true, true), { ...context, today: '2026-12-31' }), false);
+  assert.equal(canAuthorizeAndSubmitMobileBoleto(waiting, user(true, true), { ...context, interConfigured: false }), false);
+  assert.equal(canAuthorizeAndSubmitMobileBoleto(boleto, user(true, true), context), false);
 });

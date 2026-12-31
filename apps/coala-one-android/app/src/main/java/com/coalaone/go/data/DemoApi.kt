@@ -47,7 +47,7 @@ import javax.inject.Singleton
         return ProfileResponse(
             if (target == null) Profile(simulatedUserName, "administrativo@coalashakes.com", "Diretor geral")
             else Profile(target.username, target.email, target.jobRoleName.orEmpty()),
-            Modules(true, true, true, true, true, true, true, true, true),
+            Modules(true, true, true, true, true, true, true, true, true, pepperReviews = true),
         )
     }
     override suspend fun developerViewAs(): DeveloperViewAsDirectory {
@@ -123,19 +123,44 @@ import javax.inject.Singleton
         PaymentItem("demo-5", "attention", "Falha / revisão", "barcode", 270.45, "Plano de simulação", "2026-12-20", createdAt = "2026-12-12T12:00:00Z", status = "failed", origin = "Despesa", units = listOf("Quiosque A"), category = "Plano odontológico", competence = "2026-12", supplier = "Operadora de simulação", attentionReason = "O banco recusou: pagamento já efetuado para este título."),
     )
     private val demoActions = mutableMapOf("demo-1" to listOf("submit"), "demo-2" to listOf("authorize"))
-    override suspend fun pepperReviews() = PepperReviews()
+    private val pepperDemoDue = LocalDate.now().plusDays(2).toString()
+    private val pepperDemo = PepperReview("demo-pepper", 1, "Condomínio de simulação", pepperDemoDue.take(7), emptyList(),
+        amount = PepperAmountReview(152110, pepperDemoDue, "Condomínio", "Energia",
+            PepperForecastAmounts(pepperDemoDue.take(7), 55000, 89527),
+            documentComponents = listOf(PepperDocumentComponent("Condomínio", 50000),
+                PepperDocumentComponent("Energia", 97110), PepperDocumentComponent("Fundo de Propaganda", 5000))))
+    override suspend fun pepperReviews() = PepperReviews(listOf(pepperDemo).filterNot {
+        demoPayments.any { payment -> payment.id == "demo-pepper-payment" }
+    })
     override suspend fun pepperReviewDocument(id: String, version: Int): ResponseBody = error("Boleto indisponível na demonstração.")
     override suspend fun answerPepperReview(answer: PepperReviewReply) = PepperReviewResult("pending")
-    override suspend fun answerPepperAmount(answer: PepperAmountReply) = PepperReviewResult("pending")
+    override suspend fun answerPepperAmount(answer: PepperAmountReply): PepperReviewResult {
+        if (answer.id != pepperDemo.id) return PepperReviewResult("pending")
+        val id = "demo-pepper-payment"
+        if (demoPayments.none { it.id == id }) {
+            demoPayments += PaymentItem(id, "send", "Aguarda autorização", "barcode", 1521.10,
+                "Condomínio de simulação", dueDate = pepperDemoDue, scheduledFor = pepperDemoDue,
+                payeeName = "Administradora de simulação", status = "awaiting_financial_authorization")
+            demoActions[id] = listOf("authorize")
+        }
+        return PepperReviewResult("prepared", id)
+    }
     override suspend fun payments(scope: String?) = PaymentList(demoPayments.filter { scope != "open" || it.group == "send" })
-    override suspend fun payment(id: String) = PaymentDetailResponse(demoPayments.first { it.id == id }, demoActions[id].orEmpty(), hasDocument = id == "demo-1")
+    override suspend fun payment(id: String): PaymentDetailResponse {
+        val item = demoPayments.first { it.id == id }
+        return PaymentDetailResponse(item, demoActions[id].orEmpty(), version = item.status,
+            hasDocument = id == "demo-1", canAuthorizeAndSubmitBoleto = id == "demo-pepper-payment" && item.status == "awaiting_financial_authorization")
+    }
     override suspend fun paymentBankCheck(id: String) = PaymentBankCheck("clear", java.time.Instant.now().toString())
     override suspend fun paymentDocument(id: String) = demoBoletoPdf().toResponseBody("application/pdf".toMediaType())
     override suspend fun authorizePayment(id: String, body: okhttp3.RequestBody) = demoMove(id, "send", "Pronto para enviar", listOf("submit"))
     override suspend fun submitPayment(id: String, body: okhttp3.RequestBody) = demoMove(id, "bank", "Aprovação no Inter", emptyList())
     private suspend fun demoMove(id: String, group: String, label: String, actions: List<String>): PaymentDetailResponse {
         val index = demoPayments.indexOfFirst { it.id == id }
-        demoPayments[index] = demoPayments[index].copy(group = group, statusLabel = label)
+        val item = demoPayments[index]
+        val status = if (id != "demo-pepper-payment") item.status
+            else if (actions.contains("submit")) "ready_to_submit" else "awaiting_bank_approval"
+        demoPayments[index] = item.copy(group = group, statusLabel = label, status = status)
         demoActions[id] = actions
         return payment(id)
     }
