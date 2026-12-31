@@ -1903,7 +1903,7 @@ export type OnboardingPageInfo = Record<OnboardingProcessScope, {
   cursorId: string | null;
 }>;
 
-export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, jobFunctions, units, shiftDefinitions, getToken, canManage, canViewAso, canManageAso, canViewAccountant, canManageAccountant, canViewSensitiveData, canViewSignatures, canGenerateDocuments, canReviewDocuments, canSendSignatures, onRefresh, onLoadMore, onProcessUpdated, onAsoPaymentUpdated, onAsoWorkflowUpdated }: {
+export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, jobFunctions, units, shiftDefinitions, getToken, canManage, canViewAso, canViewDocuments, canManageAso, canViewAccountant, canManageAccountant, canViewSensitiveData, canViewSignatures, canGenerateDocuments, canReviewDocuments, canSendSignatures, onRefresh, onLoadMore, onProcessUpdated, onAsoPaymentUpdated, onAsoWorkflowUpdated }: {
   processes: OnboardingProcess[];
   pageInfo: OnboardingPageInfo;
   loadingMoreScope: OnboardingProcessScope | null;
@@ -1914,6 +1914,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   getToken: () => Promise<string>;
   canManage: boolean;
   canViewAso: boolean;
+  canViewDocuments: boolean;
   canManageAso: boolean;
   canViewAccountant: boolean;
   canManageAccountant: boolean;
@@ -2451,7 +2452,8 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     }
     if (accountantFormTextChanged) {
       if (!canManageAccountantProcess) return;
-      const saved = await accountantAction('set_form_data', { formData: accountantFormTextDraft });
+      const changed = accountantChangedFormKeys.map((key) => [key, accountantFormTextDraft[key]]);
+      const saved = await accountantAction('set_form_data', { formData: Object.fromEntries(changed) });
       if (!saved) return;
     }
     if (accountantSalaryDraftValue !== null) setAccountantSalaryDraft(formatBrlCurrency(accountantSalaryDraftValue));
@@ -3244,7 +3246,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   )
     .map(document => presentOnboardingDocumentForAnswers(document, answers))
     .filter(document => document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION');
-  const accountantRequiredDocuments = reviewDocuments.filter(isOnboardingDocumentRequired);
+  const accountantRequiredDocuments = reviewDocuments.filter(document => isOnboardingDocumentRequired(document) || Boolean(document.accountantReturnedAt));
   const accountantAttachedDocuments = reviewDocuments.filter(document => hasAuditableDocumentFile(document) && document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION');
   const accountantAutomaticDocuments = accountantAttachedDocuments.filter(document => isAutomaticAccountantDocument(document) && document.status === 'approved');
   const accountantOptionalDocuments = accountantAttachedDocuments.filter(document => !isAutomaticAccountantDocument(document));
@@ -3261,13 +3263,15 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   const accountantSavedFormText = accountantFormTextDraftFrom(selectedProcess, roles, jobFunctions);
   const accountantFormTextValid = ACCOUNTANT_FORM_TEXT_FIELDS.every((key) => accountantFormTextDraft[key].trim().length > 0)
     && maritalStatusIsInformed(accountantFormTextDraft.maritalStatus);
-  const accountantFormTextChanged = ACCOUNTANT_FORM_TEXT_FIELDS.some((key) => accountantFormTextDraft[key].trim() !== accountantSavedFormText[key].trim());
+  const accountantChangedFormKeys = ACCOUNTANT_FORM_TEXT_FIELDS.filter((key) => accountantFormTextDraft[key].trim() !== accountantSavedFormText[key].trim());
+  const accountantFormTextChanged = accountantChangedFormKeys.length > 0;
   // Cada dado é corrigido sozinho: só o que mudou precisa estar válido para salvar.
   const accountantSavedAdmissionDate = selectedProcess.expectedAdmissionDate?.slice(0, 10) ?? '';
   const accountantSavedSalary = typeof accountantConfiguredSalary === 'number' && accountantConfiguredSalary > 0
     ? formatBrlCurrency(accountantConfiguredSalary) : '';
   const accountantFieldsSavable = Boolean(expectedAdmissionDateDraft || !accountantSavedAdmissionDate)
-    && (!accountantFormTextChanged || accountantFormTextValid)
+    && accountantChangedFormKeys.every((key) => accountantFormTextDraft[key].trim().length > 0
+      && (key !== 'maritalStatus' || maritalStatusIsInformed(accountantFormTextDraft[key])))
     && (!accountantSalaryDraft.trim() || accountantSalaryDraftValid);
   const accountantStageFields: AccountantStageField[] = [
     ...ACCOUNTANT_FORM_TEXT_FIELD_CONFIG.map((field): AccountantStageField => ({
@@ -3317,7 +3321,9 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     && selectedProcess.accountantWorkflow.formValidation?.documentId === selectedProcess.accountantWorkflow.latestFormId,
   );
   const confirmedAccountantDocumentIds = selectedProcess.accountantWorkflow?.documentSelection?.selectedDocumentIds ?? [];
-  const currentAccountantDocumentIds = [...accountantSelectedDocumentIds].sort();
+  // Opcional que perdeu a aprovação sai da seleção: o servidor recusaria e não há caixa para desmarcar.
+  const accountantSelectedIds = accountantSelectedDocumentIds.filter(id => accountantOptionalDocuments.some(document => document.id === id && document.status === 'approved'));
+  const currentAccountantDocumentIds = [...accountantSelectedIds].sort();
   const accountantSelectionCurrent = Boolean(
     accountantFormValidated
     && selectedProcess.accountantWorkflow?.documentSelection?.documentId === selectedProcess.accountantWorkflow?.latestFormId
@@ -4149,6 +4155,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                 getToken={getToken}
                 canManage={canManageAccountantProcess}
                 canViewAso={canViewAso}
+                canViewDocuments={canViewDocuments}
                 canReturnDocuments={canReviewDocuments && canManageAccountantProcess && canManage}
                 busy={accountantActionBusy ?? (updating ? 'update' : null)}
                 fields={accountantStageFields}
@@ -4169,7 +4176,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                 }}
                 automaticDocuments={accountantAutomaticDocuments}
                 optionalDocuments={accountantOptionalDocuments}
-                selectedIds={accountantSelectedDocumentIds}
+                selectedIds={accountantSelectedIds}
                 setSelectedIds={setAccountantSelectedDocumentIds}
                 email={accountantEmail}
                 setEmail={setAccountantEmail}
@@ -4187,8 +4194,8 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                 />}
                 onGenerate={() => void generateAccountantForm(selectedProcess, { openPreview: false })}
                 onValidate={() => void accountantAction('validate_form')}
-                onConfirm={() => void accountantAction('confirm_documents', { selectedDocumentIds: accountantSelectedDocumentIds })}
-                onSend={() => void accountantAction('send_email', { accountantEmail, selectedDocumentIds: accountantSelectedDocumentIds })}
+                onConfirm={() => void accountantAction('confirm_documents', { selectedDocumentIds: accountantSelectedIds })}
+                onSend={() => void accountantAction('send_email', { accountantEmail, selectedDocumentIds: accountantSelectedIds })}
                 onReview={(decision, reason) => void accountantAction('review_registry', { decision, ...(reason ? { reason } : {}) })}
                 onUploadRegistry={file => void uploadAccountantRegistryByRh(file)}
                 onOpenAsset={asset => void openAccountantAsset(asset)}

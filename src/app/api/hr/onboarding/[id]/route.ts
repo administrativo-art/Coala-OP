@@ -73,7 +73,7 @@ import {
   normalizeOnboardingDateOnly,
   ONBOARDING_CANCELLATION_REASON_MIN_LENGTH,
 } from '@/features/hr/onboarding-lifecycle';
-import { missingAccountantPrerequisites } from '@/features/hr/accountant/workflow';
+import { accountantReturnPending, missingAccountantPrerequisites } from '@/features/hr/accountant/workflow';
 import { invalidateAccountantFormVersion } from '@/features/hr/accountant/form-version';
 import type { OnboardingDocument, OnboardingProcess, OnboardingStageId, PjOnboardingWorkflow } from '@/types';
 
@@ -1283,6 +1283,10 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     if (process.currentStage === 'integration' && currentStage !== 'integration' && !requiredOnboardingIntegrationsResolved(process.integrationAlerts)) {
       return jsonError('Confirme a sincronização do Bizneo e do PDV Legal antes de avançar.', 409);
     }
+    if (process.currentStage === 'document_review' && currentStage === 'accountant'
+      && accountantReturnPending((process.documents ?? []) as OnboardingDocument[], process.publicFormAnswers)) {
+      return jsonError('Há documento devolvido aguardando o reenvio e a aprovação.', 409);
+    }
     update.currentStage = currentStage;
     if (currentStage !== process.currentStage) update.currentStageStartedAt = now;
     update.status = nextStatusForStage(currentStage);
@@ -1588,6 +1592,15 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
         action: action === 'mark_field_correction' ? 'FIELD_CORRECTION_MARKED' : 'FIELD_CORRECTION_CLEARED',
         actorId: access.decoded.uid,
         fieldId: asString(body.fieldKey),
+        at: now,
+      });
+    }
+    if (action === 'return_accountant_document') {
+      tx.create(ref.collection('accountantEvents').doc(), {
+        type: 'ACCOUNTANT_DOCUMENT_RETURNED',
+        documentId: asString(body.documentId),
+        reason: asString(body.reason),
+        actorId: access.decoded.uid,
         at: now,
       });
     }

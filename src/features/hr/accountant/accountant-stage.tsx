@@ -28,6 +28,7 @@ type Props = {
   getToken: () => Promise<string>;
   canManage: boolean;
   canViewAso: boolean;
+  canViewDocuments: boolean;
   canReturnDocuments: boolean;
   busy: string | null;
   fields: AccountantStageField[];
@@ -90,6 +91,7 @@ const EVENT_LABELS: Record<string, string> = {
   ACCOUNTANT_FORM_DATA_UPDATED: "Dados do formulário corrigidos",
   ACCOUNTANT_FORM_GENERATED: "Formulário gerado",
   ACCOUNTANT_FORM_VALIDATED: "Formulário validado",
+  ACCOUNTANT_DOCUMENT_RETURNED: "Documento devolvido à pessoa",
   ACCOUNTANT_DOCUMENTS_CONFIRMED: "Documentos do pacote confirmados",
   ACCOUNTANT_EMAIL_SENT: "Pacote enviado ao contador",
   ACCOUNTANT_REGISTRY_UPLOADED: "Ficha de Registro recebida",
@@ -219,6 +221,8 @@ export function AccountantStage(props: Props) {
   ];
   const current = items.find(item => item.id === selected) ?? items[0];
   const formReady = Boolean(workflow?.latestFormId) && !flags.requiresRegeneration;
+  // O pacote junta o ASO e os documentos: exige abrir os dois.
+  const canOpenPackage = props.canViewAso && props.canViewDocuments;
   const endpoint = `/api/hr/onboarding/${process.id}`;
   // A versão do formulário entra no endereço para o visor recarregar depois de uma correção.
   const formUrl = `${endpoint}/accountant-workflow?asset=form&v=${workflow?.latestFormId ?? ""}`;
@@ -393,7 +397,7 @@ export function AccountantStage(props: Props) {
   const checkTab = (
     <div className="grid items-start gap-3 lg:grid-cols-[320px_minmax(0,1fr)]">
       <div className={`${CARD} space-y-2`}>
-        <div className="flex gap-1 rounded-xl bg-stone-100 p-1">{modeButton("one", "Um por vez")}{modeButton("package", "PDF montado")}</div>
+        {canOpenPackage ? <div className="flex gap-1 rounded-xl bg-stone-100 p-1">{modeButton("one", "Um por vez")}{modeButton("package", "PDF montado")}</div> : null}
         {items.map(item => (
           <div key={item.id} className={`flex items-center gap-2 rounded-xl border pr-2.5 ${mode === "one" && current.id === item.id ? "border-pink-200 bg-pink-50" : "border-transparent hover:bg-stone-50"}`}>
             <button type="button" aria-current={mode === "one" && current.id === item.id ? "true" : undefined} onClick={() => { closeField(); setReturning(null); setMode("one"); setSelected(item.id); }} className="min-w-0 flex-1 px-2.5 py-2 text-left text-[12.5px] font-bold text-slate-900">{item.name}</button>
@@ -406,8 +410,7 @@ export function AccountantStage(props: Props) {
           <div className="space-y-3">
             <h4 className="text-sm font-black text-slate-900">PDF montado</h4>
             <p className="text-xs font-semibold text-slate-600">Junta o formulário, o ASO e os documentos marcados, só para conferência. O contador continua recebendo os arquivos separados.</p>
-            {!props.canViewAso ? <p className={NOTE.info}>Você não tem permissão para abrir o ASO, que faz parte do pacote.</p>
-              : formReady ? <ProtectedPreview url={packageUrl} getToken={props.getToken} title="PDF montado" downloadName="pacote-admissional.pdf" />
+            {formReady ? <ProtectedPreview url={packageUrl} getToken={props.getToken} title="PDF montado" downloadName="pacote-admissional.pdf" />
                 : <p className={NOTE.info}>Gere o formulário atualizado para montar o PDF.</p>}
           </div>
         )}

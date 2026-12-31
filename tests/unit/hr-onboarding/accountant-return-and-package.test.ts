@@ -8,6 +8,9 @@ import { planAccountantDocumentReturn } from '../../../src/features/hr/accountan
 import { AccountantPackageFileError, buildAccountantPackagePdf } from '../../../src/features/hr/accountant/package-pdf.server';
 import { accountantPackageSources } from '../../../src/features/hr/accountant/package-sources';
 import { accountantReadOnlyRows } from '../../../src/features/hr/accountant/read-only-rows';
+import { parseReviewedFormData } from '../../../src/features/hr/accountant/reviewed-form-data';
+import { accountantSendInProgress } from '../../../src/features/hr/accountant/send-reservation';
+import { accountantReturnPending, missingAccountantPrerequisites } from '../../../src/features/hr/accountant/workflow';
 import { accountantSentVersionOutdated } from '../../../src/features/hr/accountant/sent-version';
 
 const now = '2026-12-30T12:00:00.000Z';
@@ -79,4 +82,48 @@ test('cada documento de filho mostra os dados do próprio filho', () => {
   assert.deepEqual(accountantReadOnlyRows({ id: 'child_1_birth_certificate', kind: 'auto' }, process), [['Nome do filho', 'Primeira'], ['Data de nascimento', '02/01/2020']]);
   assert.deepEqual(accountantReadOnlyRows({ id: 'child_2_vaccination', kind: 'auto' }, process), [['Nome do filho', 'Segundo'], ['Data de nascimento', '30/11/2023']]);
   assert.deepEqual(accountantReadOnlyRows({ id: 'child_3_vaccination', kind: 'auto' }, process), []);
+});
+
+test('opcional devolvido segura o processo até ser aprovado; opcional só reprovado não segura', () => {
+  const optional = (extra: Record<string, unknown>) => [{ ...document('driver_license', 'rejected'), required: false, ...extra }];
+  const check = (documents: unknown) => missingAccountantPrerequisites({ documents: documents as never, asoApproved: true });
+  assert.deepEqual(check(optional({})), []);
+  assert.equal(check(optional({ accountantReturnedAt: now })).length, 1);
+  assert.deepEqual(check(optional({ accountantReturnedAt: now, status: 'approved' })), []);
+  assert.equal(accountantReturnPending(optional({ accountantReturnedAt: now }) as never), true);
+
+  const result = planAccountantDocumentReturn(process() as never, input);
+  assert.ok(result.ok);
+  assert.equal(result.documents.find(item => item.id === 'address_proof')?.accountantReturnedAt, now);
+});
+
+test('não devolve enquanto o pacote está sendo enviado; reserva antiga não trava', () => {
+  const sending = (at: string) => process({ accountantWorkflow: { status: 'form_validated', latestFormId: 'f1', emailSending: { at } } });
+  const during = planAccountantDocumentReturn(sending('2026-12-30T11:59:00.000Z') as never, input);
+  assert.ok(!during.ok);
+  assert.equal(during.status, 409);
+  assert.ok(planAccountantDocumentReturn(sending('2026-12-30T11:00:00.000Z') as never, input).ok);
+  assert.equal(accountantSendInProgress({ emailSending: null }, Date.parse(now)), false);
+});
+
+test('cópia das respostas é liberada na devolução; o que o RH escreveu diferente fica', () => {
+  const result = planAccountantDocumentReturn(process({
+    publicFormAnswers: { fullName: 'Pessoa Sintética', cpf: '00000000000', maritalStatus: 'Solteiro(a)', educationLevel: 'Médio completo' },
+    accountantWorkflow: { latestFormId: 'f1', formData: {
+      employeeName: 'Pessoa Sintética', employeeCpf: '000.000.000-00', maritalStatus: 'Casado(a)', educationLevel: 'Médio completo', jobFunction: 'Atendente',
+    } },
+  }) as never, input);
+  assert.ok(result.ok);
+  assert.deepEqual(result.accountantWorkflow.formData, {
+    employeeName: null, employeeCpf: null, maritalStatus: 'Casado(a)', educationLevel: null, jobFunction: 'Atendente',
+  });
+});
+
+test('cada dado é salvo sozinho, mesmo que outro ainda falte ou esteja inválido', () => {
+  assert.deepEqual(parseReviewedFormData({ maritalStatus: 'Solteiro(a)' }), { error: null, data: { maritalStatus: 'Solteiro(a)' } });
+  assert.deepEqual(parseReviewedFormData({ employerCnpj: '11.222.333/0001-81' }), { error: null, data: { employerCnpj: '11222333000181' } });
+  assert.ok(parseReviewedFormData({ employerCnpj: '123' }).error);
+  assert.ok(parseReviewedFormData({ maritalStatus: 'Não informado' }).error);
+  assert.ok(parseReviewedFormData({ employeeName: ' ' }).error);
+  assert.ok(parseReviewedFormData({}).error);
 });
