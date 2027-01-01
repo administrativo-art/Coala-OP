@@ -15,13 +15,13 @@ function prepareReader() {
   if (readerPrepared) return;
   const require = createRequire(import.meta.url);
   const binary = readFileSync(require.resolve('zxing-wasm/reader/zxing_reader.wasm'));
-  prepareZXingModule({ overrides: { wasmBinary: Uint8Array.from(binary) } });
+  prepareZXingModule({ overrides: { wasmBinary: Uint8Array.from(binary).buffer } });
   readerPrepared = true;
 }
 
-/** Reads a printed linear barcode, without OCR or network access. */
 type BarcodeRead = { status: 'confirmed'; line: string } | { status: 'absent' | 'blocked' };
 
+/** Reads a printed linear barcode, without OCR or network access. */
 export async function readBankSlipGraphicsFromPdf(buffer: Buffer): Promise<BarcodeRead> {
   prepareReader();
   const pdfjs = await import(/* webpackIgnore: true */ 'pdfjs-dist/legacy/build/pdf.mjs');
@@ -39,7 +39,7 @@ export async function readBankSlipGraphicsFromPdf(buffer: Buffer): Promise<Barco
       const context = canvas.getContext('2d');
       await page.render({ canvasContext: context as never, viewport, canvas: canvas as never, background: '#ffffff' }).promise;
       const image = context.getImageData(0, 0, canvas.width, canvas.height);
-      const pixels = { data: image.data, width: image.width, height: image.height, colorSpace: 'srgb' as const };
+      const pixels = { data: new Uint8ClampedArray(image.data), width: image.width, height: image.height, colorSpace: 'srgb' as const };
       const symbols = await readBarcodes(pixels, { formats: ['ITF', 'Code128'], maxNumberOfSymbols: MAX_SYMBOLS });
       if (symbols.length >= MAX_SYMBOLS) return { status: 'blocked' };
       for (const symbol of symbols) {
@@ -57,7 +57,6 @@ export async function readBankSlipGraphicsFromPdf(buffer: Buffer): Promise<Barco
     await task.destroy().catch(() => undefined);
   }
 }
-
 
 export async function verifyBankSlipPdf(buffer: Buffer, expectedLine: string) {
   const extracted = await extractDeterministicFinancialDocumentText({

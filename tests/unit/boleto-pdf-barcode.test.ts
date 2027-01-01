@@ -8,7 +8,8 @@ import { normalizedBankSlipLine } from '../../src/features/financial/inbox/parse
 import { readBankSlipGraphicsFromPdf, verifyBankSlipPdf } from '../../src/features/financial/payment-requests/boleto-pdf-barcode';
 
 const require = createRequire(import.meta.url);
-prepareZXingModule({ overrides: { wasmBinary: Uint8Array.from(readFileSync(require.resolve('zxing-wasm/writer/zxing_writer.wasm'))) } });
+const writerBinary = readFileSync(require.resolve('zxing-wasm/writer/zxing_writer.wasm'));
+prepareZXingModule({ overrides: { wasmBinary: Uint8Array.from(writerBinary).buffer } });
 
 function bankCode(lastDigit: number) {
   const sample = '34190000000000000123456789012345678901234560';
