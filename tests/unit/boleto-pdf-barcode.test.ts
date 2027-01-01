@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { PDFDocument } from 'pdf-lib';
 import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
+import { validatedCollectionBarcode } from '../../src/features/financial/payment-requests/inbox-barcode';
 import { normalizedBankSlipLine } from '../../src/features/financial/inbox/parser';
 import { readBankSlipGraphicsFromPdf, verifyBankSlipPdf } from '../../src/features/financial/payment-requests/boleto-pdf-barcode';
 
@@ -22,12 +23,14 @@ function bankCode(lastDigit: number) {
 
 async function boleto(codes: string[], text?: string) {
   const document = await PDFDocument.create();
-  for (const code of codes) {
-    const { image } = await writeBarcode(code, { format: 'ITF', scale: 3, addHRT: false });
-    assert.ok(image);
-    const bitmap = await document.embedPng(await image.arrayBuffer());
+  for (const code of codes.length ? codes : [null]) {
     const page = document.addPage([595, 842]);
-    page.drawImage(bitmap, { x: 36, y: 40, width: 460, height: 70 });
+    if (code) {
+      const { image } = await writeBarcode(code, { format: 'ITF', scale: 3, addHRT: false });
+      assert.ok(image);
+      const bitmap = await document.embedPng(await image.arrayBuffer());
+      page.drawImage(bitmap, { x: 36, y: 40, width: 460, height: 70 });
+    }
     if (text) page.drawText(text, { x: 36, y: 180, size: 10 });
   }
   return Buffer.from(await document.save());
@@ -49,4 +52,18 @@ test('linha textual correta não libera PDF com código gráfico divergente', as
   const expected = normalizedBankSlipLine(bankCode(1))!;
   assert.equal(await verifyBankSlipPdf(await boleto([bankCode(2)], expected), expected), false);
   assert.equal(await verifyBankSlipPdf(await boleto([bankCode(1)], expected), expected), true);
+});
+
+test('recusa linha textual com dígito inválido mesmo que coincida com a solicitação', async () => {
+  const valid = normalizedBankSlipLine(bankCode(1))!;
+  const invalid = ((Number(valid[0]) + 1) % 10) + valid.slice(1);
+  assert.equal(await verifyBankSlipPdf(await boleto([], invalid), invalid), false);
+  assert.equal(await verifyBankSlipPdf(await boleto([], valid), valid), true);
+});
+
+test('confirma código válido de arrecadação impresso em formato gráfico', async () => {
+  const code = Array.from({ length: 10 }, (_, digit) => `846${digit}${'0'.repeat(39)}1`)
+    .find(candidate => validatedCollectionBarcode(candidate));
+  assert.ok(code);
+  assert.equal(await verifyBankSlipPdf(await boleto([code]), code), true);
 });

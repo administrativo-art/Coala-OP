@@ -5,6 +5,7 @@ import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 
 import { normalizedBankSlipLine, paymentBarcodeLinesFromText } from '@/features/financial/inbox/parser';
 import { extractDeterministicFinancialDocumentText } from '@/features/financial/inbox/document-text';
+import { validatedCollectionBarcode } from './inbox-barcode';
 
 const MAX_PAGES = 6;
 const MAX_SIDE = 4200;
@@ -17,6 +18,10 @@ function prepareReader() {
   const binary = readFileSync(require.resolve('zxing-wasm/reader/zxing_reader.wasm'));
   prepareZXingModule({ overrides: { wasmBinary: Uint8Array.from(binary).buffer } });
   readerPrepared = true;
+}
+
+function verifiedPaymentCode(value: string) {
+  return normalizedBankSlipLine(value) ?? validatedCollectionBarcode(value)?.barcode ?? null;
 }
 
 type BarcodeRead = { status: 'confirmed'; line: string } | { status: 'absent' | 'blocked' };
@@ -44,7 +49,7 @@ export async function readBankSlipGraphicsFromPdf(buffer: Buffer): Promise<Barco
       if (symbols.length >= MAX_SYMBOLS) return { status: 'blocked' };
       for (const symbol of symbols) {
         if (!/^\d{44}$/.test(symbol.text)) continue;
-        const code = normalizedBankSlipLine(symbol.text);
+        const code = verifiedPaymentCode(symbol.text);
         if (!code || !symbol.isValid) return { status: 'blocked' };
         codes.add(code);
         if (codes.size > 1) return { status: 'blocked' };
@@ -59,13 +64,15 @@ export async function readBankSlipGraphicsFromPdf(buffer: Buffer): Promise<Barco
 }
 
 export async function verifyBankSlipPdf(buffer: Buffer, expectedLine: string) {
+  const expected = verifiedPaymentCode(expectedLine);
+  if (!expected) return false;
   const extracted = await extractDeterministicFinancialDocumentText({
     buffer, filename: 'boleto.pdf', contentType: 'application/pdf',
   });
   if (!extracted.complete) return false;
-  const lines = paymentBarcodeLinesFromText(extracted.text);
-  if (lines.length > 1 || (lines.length === 1 && lines[0] !== expectedLine)) return false;
+  const lines = new Set(paymentBarcodeLinesFromText(extracted.text).map(verifiedPaymentCode));
+  if (lines.has(null) || lines.size > 1 || (lines.size === 1 && !lines.has(expected))) return false;
   const visual = await readBankSlipGraphicsFromPdf(buffer);
   if (visual.status === 'blocked') return false;
-  return visual.status === 'confirmed' ? visual.line === expectedLine : lines.length === 1;
+  return visual.status === 'confirmed' ? visual.line === expected : lines.size === 1;
 }
