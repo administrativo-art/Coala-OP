@@ -380,6 +380,53 @@ test('accountant methods enforce identity and permission before privileged files
   }
 });
 
+test('P5: geração recusa CNPJ e escolaridade ausentes mesmo com os demais campos preenchidos', async () => {
+  const form = await import('../../src/app/api/hr/onboarding/[id]/accountant-form/route.tsx');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-p5-required-fields');
+  const path = '/api/hr/onboarding/' + ref.id + '/accountant-form';
+  const context = { params: Promise.resolve({ id: ref.id }) };
+  await ref.set({
+    workspaceId: 'coala', unitId: 'a', currentStage: 'accountant', status: 'accountant_pending',
+    expectedAdmissionDate: '2027-01-04', monthlySalary: 1800,
+    asoWorkflow: { asoDocument: { status: 'approved' } },
+    publicFormAnswers: { ctpsNumber: '12345', ctpsSeries: '0001' },
+    accountantWorkflow: { formData: {
+      companyName: 'Empresa sintética', employeeName: 'Pessoa sintética', employeeCpf: '12345678909',
+      maritalStatus: 'Solteiro(a)', jobFunction: 'Atendimento', probationContract: '30 dias',
+      weeklyRest: 'Conforme escala', workSchedule: 'Escala sintética',
+    } },
+  });
+  try {
+    assert.equal((await form.POST(request('POST', path, nobody), context)).status, 403);
+    const result = await form.POST(request('POST', path, admin), context);
+    assert.equal(result.status, 409);
+    const responseText = await result.text();
+    assert.match(responseText, /CNPJ da empresa/);
+    assert.match(responseText, /Escolaridade/);
+    assert.doesNotMatch(responseText, /12345678909|Pessoa sintética/);
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 0);
+
+    const save = (formData) => accountant.PATCH(request('PATCH', '/api/hr/onboarding/' + ref.id + '/accountant-workflow', admin, {
+      action: 'set_form_data', formData,
+    }), context);
+    assert.equal((await save({ employerCnpj: '11.222.333/0001-81' })).status, 200);
+    const stillMissing = await form.POST(request('POST', path, admin), context);
+    assert.equal(stillMissing.status, 409);
+    const stillMissingText = await stillMissing.text();
+    assert.match(stillMissingText, /Escolaridade/);
+    assert.doesNotMatch(stillMissingText, /CNPJ da empresa/);
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 0);
+
+    assert.equal((await save({ educationLevel: 'Ensino médio' })).status, 200);
+    const generated = await form.POST(request('POST', path, admin), context);
+    assert.equal(generated.status, 200);
+    assert.equal(generated.headers.get('content-type'), 'application/pdf');
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 1);
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
 test('admissão interna limita lista, cursor, detalhes, documentos e alterações à unidade e ao workspace', async () => {
   const routes = {
     '': await import('../../src/app/api/hr/onboarding/[id]/route.ts'),

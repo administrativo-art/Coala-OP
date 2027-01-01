@@ -1685,6 +1685,7 @@ export type OnboardingProcess = {
   employerAddress?: string | null;
   monthlySalary?: number | null;
   monthlySalaryConfigured?: boolean;
+  accountantEmployeeCpfReady?: boolean;
   shiftDefinitionId?: string | null;
   shiftDefinitionName?: string | null;
   expectedAdmissionDate?: string | null;

@@ -1,3 +1,4 @@
+import { resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
 import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
 import { DOCUMENT_ANALYSIS_UNAVAILABLE } from '@/lib/hr/employee-document-options';
 import type { assertFormalizationAccess } from '@/features/hr/lib/server-access';
@@ -80,6 +81,9 @@ export function redactOnboardingProcess(
   }
   if (!allowed('sensitiveData.view')) {
     result.sensitiveHidden = true;
+    if (allowed('accountant.view')) {
+      result.accountantEmployeeCpfReady = Boolean(resolveAccountantFormText(result).employeeCpf);
+    }
     // Justificativa livre pode citar o próprio dado.
     if (Array.isArray(result.fieldCorrections)) {
       result.fieldCorrections = result.fieldCorrections.map(entry => ({ ...(entry as Record<string, unknown>), note: null }));

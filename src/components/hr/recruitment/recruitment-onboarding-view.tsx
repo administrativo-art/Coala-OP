@@ -21,13 +21,15 @@ import { applyOnboardingSignatureMode, normalizeOnboardingStages } from '@/lib/r
 import { shiftDefinitionMatchesUnit } from '@/lib/dp-shift-definitions';
 import { formatPersonName } from '@/lib/person-name';
 import { essentialPublicFormDataReady } from '@/features/hr/onboarding/public-form-revision';
-import { maritalStatusIsInformed, ONBOARDING_MARITAL_STATUSES } from '@/features/hr/onboarding/marital-status';
+import { ONBOARDING_MARITAL_STATUSES } from '@/features/hr/onboarding/marital-status';
 import { canUpdateExpectedAdmissionDate } from '@/features/hr/onboarding-lifecycle';
 import { resolveTransportVoucherServiceStatus } from '@/features/hr/onboarding/benefit-service-status';
 import { formatBrlCurrency, parseBrlCurrency } from '@/features/hr/compensation/brl-currency';
 import { isAutomaticAccountantDocument } from '@/features/hr/accountant/document-selection';
 import { keepTypedFields } from '@/features/hr/accountant/typed-draft';
 import { isPersonFormField } from '@/features/hr/accountant/person-data';
+import { missingAccountantGenerationFields, parseReviewedFormData, resolveAccountantFormText, type AccountantFormTextField } from '@/features/hr/accountant/reviewed-form-data';
+import { resolveConfiguredMonthlySalary, salaryBaseFunctionId } from '@/features/hr/compensation/job-function-salary';
 import { accountantSentVersionOutdated } from '@/features/hr/accountant/sent-version';
 import { AccountantStage, type AccountantStageField } from '@/features/hr/accountant/accountant-stage';
 import { isPreviewableDocumentContentType } from '@/features/hr/documents/preview-content-type';
@@ -462,18 +464,6 @@ function onboardingAnswerYes(answers: Record<string, unknown> | undefined, key: 
   return answers?.[key] === 'yes';
 }
 
-type AccountantFormTextField =
-  | 'companyName'
-  | 'employerCnpj'
-  | 'employeeName'
-  | 'maritalStatus'
-  | 'employeeCpf'
-  | 'educationLevel'
-  | 'jobFunction'
-  | 'probationContract'
-  | 'weeklyRest'
-  | 'workSchedule';
-
 type AccountantFormTextDraft = Record<AccountantFormTextField, string>;
 
 const EMPTY_ACCOUNTANT_FORM_TEXT_DRAFT: AccountantFormTextDraft = {
@@ -507,43 +497,20 @@ const ACCOUNTANT_FORM_TEXT_FIELD_CONFIG: Array<{
   { key: 'workSchedule', label: 'Jornada de trabalho', wide: true },
 ];
 
-function onboardingAnswerText(answers: Record<string, unknown> | undefined, key: string) {
-  const value = answers?.[key];
-  return typeof value === 'string' && value.trim() ? value.trim() : '';
-}
-
 function accountantFormTextDraftFrom(
   process: OnboardingProcess | null,
   roles: JobRole[],
   jobFunctions: JobFunction[],
 ): AccountantFormTextDraft {
   if (!process) return { ...EMPTY_ACCOUNTANT_FORM_TEXT_DRAFT };
-  const stored = process.accountantWorkflow?.formData ?? {};
-  const answers = process.publicFormAnswers;
-  const jobFunction = jobFunctions.find((item) => item.id === process.functionId);
-  const jobRole = roles.find((item) => item.id === process.jobRoleId);
-  const probation = process.probationV2?.config;
-  const probationContract = probation
-    ? probation.secondPeriodDays > 0
-      ? `${probation.firstPeriodDays} dias + ${probation.secondPeriodDays} dias`
-      : `${probation.firstPeriodDays} dias`
-    : 'Não informado';
-  const storedText = (key: AccountantFormTextField) => {
-    const value = stored[key];
-    return typeof value === 'string' && value.trim() ? value.trim() : '';
-  };
-  const cnpj = storedText('employerCnpj') || process.employerCnpj || '';
+  const form = resolveAccountantFormText(process, {
+    jobFunction: jobFunctions.find(item => item.id === process.functionId),
+    role: roles.find(item => item.id === process.jobRoleId),
+  });
   return {
-    companyName: storedText('companyName') || process.employerUnitName || process.unitName || 'Empresa não informada',
-    employerCnpj: CnpjValidator.format(cnpj),
-    employeeName: storedText('employeeName') || onboardingAnswerText(answers, 'fullName') || process.candidateName || 'Não informado',
-    maritalStatus: (storedText('maritalStatus').toLocaleLowerCase('pt-BR') === 'não informado' ? '' : storedText('maritalStatus')) || onboardingAnswerText(answers, 'maritalStatus') || 'Não informado',
-    employeeCpf: storedText('employeeCpf') || formatOnboardingCpf(answers?.cpf),
-    educationLevel: storedText('educationLevel') || onboardingAnswerText(answers, 'educationLevel') || 'Não informado',
-    jobFunction: storedText('jobFunction') || process.functionName || process.jobRoleName || 'Não informada',
-    probationContract: storedText('probationContract') || probationContract,
-    weeklyRest: storedText('weeklyRest') || 'Conforme escala',
-    workSchedule: storedText('workSchedule') || jobFunction?.workSchedule || jobRole?.workSchedule || process.shiftDefinitionName || 'Não informada',
+    ...form,
+    employerCnpj: CnpjValidator.format(form.employerCnpj),
+    employeeCpf: !process.sensitiveHidden && form.employeeCpf ? formatOnboardingCpf(form.employeeCpf) : '',
   };
 }
 
@@ -2478,9 +2445,15 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     }
     if (accountantSalaryDraftValue !== null) setAccountantSalaryDraft(formatBrlCurrency(accountantSalaryDraftValue));
     setAccountantFormEditing(false);
-    const formCanBeGenerated = maritalStatusIsInformed(accountantFormTextDraft.maritalStatus)
-      && (accountantSalaryReady || accountantSalaryDraftValid);
-    if (shouldRegenerateForm && formCanBeGenerated) await generateAccountantForm(selectedProcess, { openPreview: false });
+    const missingFields = missingAccountantGenerationFields({
+      form: accountantFormTextDraft,
+      admissionDate: expectedAdmissionDateDraft,
+      salaryReady: accountantSalaryReady || (canViewSensitiveData && accountantSalaryDraftValid),
+      hiddenCpfReady: accountantHiddenCpfReady,
+    });
+    if (shouldRegenerateForm && accountantPrerequisitesReady && !missingFields.length) {
+      await generateAccountantForm(selectedProcess, { openPreview: false });
+    }
   }
 
   async function openAccountantAsset(asset: 'form' | 'registry') {
@@ -3274,25 +3247,39 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   const accountantAsoReady = selectedProcess.asoWorkflow?.asoDocument?.status === 'approved';
   const accountantAdmissionDateReady = Boolean(selectedProcess.expectedAdmissionDate);
   const accountantConfiguredSalary = selectedProcess.monthlySalary ?? selectedProcess.accountantWorkflow?.formData?.monthlySalary ?? null;
+  const accountantJobFunction = jobFunctions.find(item => item.id === selectedProcess.functionId);
+  const accountantBaseFunctionId = salaryBaseFunctionId(accountantJobFunction);
   const accountantSalaryReady = selectedProcess.monthlySalaryConfigured === true
-    || (typeof accountantConfiguredSalary === 'number' && accountantConfiguredSalary > 0);
+    || (typeof accountantConfiguredSalary === 'number' && accountantConfiguredSalary > 0)
+    || resolveConfiguredMonthlySalary({
+      jobFunction: accountantJobFunction,
+      jobRole: roles.find(item => item.id === selectedProcess.jobRoleId),
+      baseFunction: jobFunctions.find(item => item.id === accountantBaseFunctionId),
+    }) !== null;
   const accountantSalaryDraftValue = parseBrlCurrency(accountantSalaryDraft);
   const accountantSalaryDraftValid = accountantSalaryDraftValue !== null && accountantSalaryDraftValue > 0 && accountantSalaryDraftValue <= 1_000_000;
   const accountantSalaryDraftChanged = accountantSalaryDraftValid
     && Math.round(accountantSalaryDraftValue * 100) !== Math.round((accountantConfiguredSalary ?? 0) * 100);
   const accountantSavedFormText = accountantFormTextDraftFrom(selectedProcess, roles, jobFunctions);
-  const accountantFormTextValid = ACCOUNTANT_FORM_TEXT_FIELDS.every((key) => accountantFormTextDraft[key].trim().length > 0)
-    && maritalStatusIsInformed(accountantFormTextDraft.maritalStatus);
+  const accountantHiddenCpfReady = selectedProcess.sensitiveHidden ? selectedProcess.accountantEmployeeCpfReady === true : undefined;
+  const accountantMissingGenerationFields = missingAccountantGenerationFields({
+    form: accountantSavedFormText,
+    admissionDate: selectedProcess.expectedAdmissionDate,
+    salaryReady: accountantSalaryReady,
+    hiddenCpfReady: accountantHiddenCpfReady,
+  });
   const accountantChangedFormKeys = ACCOUNTANT_FORM_TEXT_FIELDS.filter((key) => accountantFormTextDraft[key].trim() !== accountantSavedFormText[key].trim());
   const accountantFormTextChanged = accountantChangedFormKeys.length > 0;
   // Cada dado é corrigido sozinho: só o que mudou precisa estar válido para salvar.
   const accountantSavedAdmissionDate = selectedProcess.expectedAdmissionDate?.slice(0, 10) ?? '';
   const accountantSavedSalary = typeof accountantConfiguredSalary === 'number' && accountantConfiguredSalary > 0
     ? formatBrlCurrency(accountantConfiguredSalary) : '';
-  const accountantFieldsSavable = Boolean(expectedAdmissionDateDraft || !accountantSavedAdmissionDate)
-    && accountantChangedFormKeys.every((key) => accountantFormTextDraft[key].trim().length > 0
-      && (key !== 'maritalStatus' || maritalStatusIsInformed(accountantFormTextDraft[key])))
-    && (!accountantSalaryDraft.trim() || accountantSalaryDraftValid);
+  const accountantSaveFieldsError = !expectedAdmissionDateDraft && accountantSavedAdmissionDate ? 'Preencha a data de admissão.'
+    : accountantSalaryDraft.trim() && !accountantSalaryDraftValid ? 'Informe uma remuneração mensal válida.'
+    : accountantFormTextChanged
+      ? parseReviewedFormData(Object.fromEntries(accountantChangedFormKeys.map(key => [key, accountantFormTextDraft[key]]))).error
+      : null;
+  const accountantFieldsSavable = !accountantSaveFieldsError;
   const accountantStageFields: AccountantStageField[] = [
     ...ACCOUNTANT_FORM_TEXT_FIELD_CONFIG.map((field): AccountantStageField => ({
       key: field.key,
@@ -3334,7 +3321,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
       onReset: () => setAccountantSalaryDraft(accountantSavedSalary),
     }] : []),
   ];
-  const accountantPrerequisitesReady = accountantDocumentsReady && accountantAsoReady && accountantAdmissionDateReady && accountantSalaryReady;
+  const accountantPrerequisitesReady = accountantDocumentsReady && accountantAsoReady;
   const accountantFormRequiresRegeneration = selectedProcess.accountantWorkflow?.latestFormRequiresRegeneration === true;
   const accountantFormValidated = Boolean(
     accountantSalaryReady
@@ -4183,18 +4170,17 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                 fields={accountantStageFields}
                 editing={accountantFormEditing}
                 setEditing={setAccountantFormEditing}
-                canSaveFields={accountantFieldsSavable}
+                saveFieldsError={accountantSaveFieldsError}
                 onSaveFields={() => void saveAccountantFormFields()}
                 flags={{
                   prerequisitesReady: accountantPrerequisitesReady,
-                  formTextValid: accountantFormTextValid,
+                  missingGenerationFields: accountantMissingGenerationFields,
                   formValidated: accountantFormValidated,
                   requiresRegeneration: accountantFormRequiresRegeneration,
                   selectionConfirmed: accountantDocumentSelectionConfirmed,
                   selectionCurrent: accountantSelectionCurrent,
                   sentOutdated: accountantSentVersionOutdated(selectedProcess.accountantWorkflow),
                   salaryReady: accountantSalaryReady,
-                  maritalStatusInformed: maritalStatusIsInformed(accountantSavedFormText.maritalStatus),
                 }}
                 automaticDocuments={accountantAutomaticDocuments}
                 optionalDocuments={accountantOptionalDocuments}

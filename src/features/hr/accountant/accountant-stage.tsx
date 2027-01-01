@@ -36,11 +36,11 @@ type Props = {
   fields: AccountantStageField[];
   editing: boolean;
   setEditing: (value: boolean) => void;
-  canSaveFields: boolean;
+  saveFieldsError: string | null;
   onSaveFields: () => void;
   flags: {
     prerequisitesReady: boolean;
-    formTextValid: boolean;
+    missingGenerationFields: string[];
     formValidated: boolean;
     requiresRegeneration: boolean;
     selectionConfirmed: boolean;
@@ -48,7 +48,6 @@ type Props = {
     selectionCurrent: boolean;
     sentOutdated: boolean;
     salaryReady: boolean;
-    maritalStatusInformed: boolean;
   };
   automaticDocuments: OnboardingDocument[];
   optionalDocuments: OnboardingDocument[];
@@ -292,11 +291,12 @@ export function AccountantStage(props: Props) {
               <input autoFocus type={field.input} value={field.draft} onChange={event => field.onChange(event.target.value)} onBlur={field.onBlur} className={INPUT} />
             )}
           </label>
-          <p className="mt-1 text-[11px] font-semibold text-slate-600">Salvar gera uma versão nova do formulário, que precisa ser validada.</p>
+          <p className="mt-1 text-[11px] font-semibold text-slate-600">Você pode salvar um campo por vez. O formulário só é gerado quando todos os campos obrigatórios estão preenchidos.</p>
           {field.hint ? <p className="mt-1 text-[11px] font-bold text-amber-800">{field.hint}</p> : null}
+          {props.saveFieldsError ? <p role="status" className={NOTE.warn}>{props.saveFieldsError}</p> : null}
           <div className="mt-2 flex justify-end gap-2">
             <button type="button" className={GHOST} disabled={!!busy} onClick={closeField}>Cancelar</button>
-            <button type="button" className={PRIMARY} disabled={!!busy || !field.draft.trim() || !props.canSaveFields} onClick={props.onSaveFields}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}Salvar correção</button>
+            <button type="button" className={PRIMARY} disabled={!!busy || !field.draft.trim() || Boolean(props.saveFieldsError)} onClick={props.onSaveFields}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}Salvar correção</button>
           </div>
         </div>
       );
@@ -312,7 +312,7 @@ export function AccountantStage(props: Props) {
   };
 
   const generateButton = (className: string) => (
-    <button type="button" className={className} disabled={!!busy || !flags.prerequisitesReady || !flags.formTextValid} onClick={props.onGenerate}>
+    <button type="button" className={className} disabled={!!busy || !flags.prerequisitesReady || flags.missingGenerationFields.length > 0} onClick={props.onGenerate}>
       {busy === "generate_form" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}{workflow?.latestFormId ? "Gerar nova versão" : "Gerar formulário"}
     </button>
   );
@@ -331,9 +331,9 @@ export function AccountantStage(props: Props) {
   const formWarnings = (
     <>
       {flags.sentOutdated ? <p className={NOTE.bad}>O contador já recebeu a versão anterior. Valide a nova e envie de novo.</p> : null}
-      {!flags.maritalStatusInformed ? <p className={NOTE.warn}>Falta o estado civil. Clique no campo para informar antes de gerar o formulário.</p> : null}
       {flags.requiresRegeneration ? <p className={NOTE.warn}>Os dados mudaram depois da última versão. Gere uma nova versão e valide.</p> : null}
-      {!flags.formTextValid && flags.maritalStatusInformed && !formReady ? <p className={NOTE.warn}>Há dado em branco. Preencha em Ver dados para gerar o formulário.</p> : null}
+      {flags.missingGenerationFields.length ? <p role="status" className={NOTE.warn}>Confira os campos obrigatórios em Ver dados: {flags.missingGenerationFields.join(", ")}.</p> : null}
+      {!flags.prerequisitesReady ? <p className={NOTE.warn}>Confira a aprovação do ASO e dos documentos obrigatórios.</p> : null}
       {!flags.salaryReady ? <p className={NOTE.warn}>Falta a remuneração mensal. Ela é preenchida por quem tem acesso a dados sensíveis.</p> : null}
     </>
   );
