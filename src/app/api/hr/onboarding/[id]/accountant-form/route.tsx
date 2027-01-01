@@ -101,7 +101,10 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   await getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath).save(buffer, { resumable: false, metadata: { contentType: 'application/pdf', cacheControl: 'private, max-age=0, no-store', metadata: { onboardingId: id, generatedId, hashSha256 } } });
   const generated = { id: generatedId, kind: 'accountant_admission_form', templateVersion: '2.0', mimeType: 'application/pdf', fileName, storagePath, hashSha256, generatedAt: now, generatedBy: access.decoded.uid, generatedByEmail: access.decoded.email ?? null };
   const formData = releaseCopiedAnswers({ ...previousFormData, ...reviewedFormData, monthlySalary }, answers);
-  if (accountantMaritalStatusUsesDocument(onboarding, reviewedFormData.maritalStatus)) formData.maritalStatus = null;
+  const keepReviewedMaritalStatus = text(previousFormData.maritalStatus, 80) === reviewedFormData.maritalStatus;
+  if (!keepReviewedMaritalStatus && accountantMaritalStatusUsesDocument(onboarding, reviewedFormData.maritalStatus)) {
+    formData.maritalStatus = null;
+  }
   // Se o processo mudou enquanto o PDF era montado (devolução de documento, por exemplo), nada é gravado.
   await hrDbAdmin.runTransaction(async (tx) => {
     const current = await tx.get(processRef);

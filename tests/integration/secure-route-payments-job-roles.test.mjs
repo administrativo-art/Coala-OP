@@ -427,6 +427,16 @@ test('P5: geração recusa CNPJ e escolaridade ausentes mesmo com os demais camp
     assert.equal(generated.headers.get('content-type'), 'application/pdf');
     assert.equal((await ref.collection('generatedDocuments').get()).size, 1);
     assert.equal((await ref.get()).data().accountantWorkflow.formData.maritalStatus, null);
+
+    await ref.update({
+      'publicFormAnswers.maritalStatus': 'Casado(a)',
+      'accountantWorkflow.formData.maritalStatus': 'Solteiro(a)',
+    });
+    for (let generation = 0; generation < 2; generation++) {
+      const regenerated = await form.POST(request('POST', path, admin), context);
+      assert.equal(regenerated.status, 200);
+      assert.equal((await ref.get()).data().accountantWorkflow.formData.maritalStatus, 'Solteiro(a)');
+    }
   } finally {
     await hrDbAdmin.recursiveDelete(ref);
   }
