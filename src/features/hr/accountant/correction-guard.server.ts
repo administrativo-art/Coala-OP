@@ -1,12 +1,13 @@
 import 'server-only';
 
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import type { File } from '@google-cloud/storage';
 import { processSubjectRef } from '@/features/privacy/onboarding-person';
 import { subjectKey } from '@/features/privacy/person-subject';
 import { onboardingObjectKey } from '@/lib/hr/onboarding-upload-scope.server';
 import { AppError } from '@/lib/observability';
+import { reportSystemError } from '@/lib/observability/reporter';
 import { canViewOnboardingCpf } from '@/lib/hr-formalization-permissions';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { adminApp } from '@/lib/firebase-admin';
@@ -85,6 +86,7 @@ type RemovableAccountantArtifact = { delete: (options: { ignoreNotFound: true })
 type AccountantSlot = 'accountant_form' | 'accountant_registry';
 
 const accountantSlots: AccountantSlot[] = ['accountant_form', 'accountant_registry'];
+const accountantUploadDeadlineMs = 10 * 60_000;
 
 function documentGeneration(value: unknown) {
   const generation = typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value;
@@ -93,7 +95,20 @@ function documentGeneration(value: unknown) {
 
 function pendingAccountantFiles(ref: FirebaseFirestore.DocumentReference) {
   return ref.collection('documentFiles').where('status', '==', 'uploading')
-    .where('slotId', 'in', accountantSlots).limit(5);
+    .where('slotId', 'in', accountantSlots);
+}
+
+function accountantFilePath(ref: FirebaseFirestore.DocumentReference, doc: FirebaseFirestore.DocumentSnapshot) {
+  const path: unknown = doc.get('path');
+  const folder = doc.get('slotId') === 'accountant_form' ? 'generated/accountant-forms' : 'accountant/registry';
+  const prefix = `hr/onboarding/${ref.id}/${folder}/`;
+  return doc.get('onboardingId') === ref.id && typeof path === 'string' && path.startsWith(prefix)
+    && /^[a-f0-9-]{36}\.pdf$/.test(path.slice(prefix.length)) && doc.id === onboardingObjectKey(path) ? path : null;
+}
+
+function accountantUploadExpired(snapshot: FirebaseFirestore.DocumentSnapshot) {
+  const startedAt: unknown = snapshot.get('createdAt');
+  return startedAt instanceof Timestamp && snapshot.readTime.toMillis() - startedAt.toMillis() >= accountantUploadDeadlineMs;
 }
 
 function pendingAccountantFileError() {
@@ -104,31 +119,32 @@ function pendingAccountantFileError() {
   });
 }
 
-export async function assertNoPendingAccountantFile(tx: FirebaseFirestore.Transaction, ref: FirebaseFirestore.DocumentReference) {
-  if (!(await tx.get(pendingAccountantFiles(ref))).empty) throw pendingAccountantFileError();
+export async function resolvePendingAccountantFiles(tx: FirebaseFirestore.Transaction, ref: FirebaseFirestore.DocumentReference) {
+  const pending = await tx.get(pendingAccountantFiles(ref));
+  for (const doc of pending.docs) {
+    if (!accountantUploadExpired(doc) || !accountantFilePath(ref, doc)) throw pendingAccountantFileError();
+  }
+  for (const doc of pending.docs) {
+    // The file may arrive after this commit. Keep its private manifest and leave the object untouched.
+    tx.update(doc.ref, { status: 'quarantined', quarantinedAt: FieldValue.serverTimestamp() });
+  }
 }
 
 export async function retryRejectedAccountantFiles(snapshot: FirebaseFirestore.DocumentSnapshot) {
   const ref = snapshot.ref;
   const pending = await pendingAccountantFiles(ref).get();
   if (pending.empty) return;
-  if (pending.docs.some(doc => doc.get('cleanupPending') !== true)) throw pendingAccountantFileError();
-
   const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
   for (const doc of pending.docs) {
-    const path: unknown = doc.get('path');
+    if (doc.get('cleanupPending') !== true) continue;
+    const path = accountantFilePath(ref, doc);
     const generation = documentGeneration(doc.get('generation'));
-    const folder = doc.get('slotId') === 'accountant_form' ? 'generated/accountant-forms' : 'accountant/registry';
-    const prefix = `hr/onboarding/${ref.id}/${folder}/`;
-    if (doc.get('onboardingId') !== ref.id || !generation || typeof path !== 'string' || !path.startsWith(prefix)
-      || !/^[a-f0-9-]{36}\.pdf$/.test(path.slice(prefix.length)) || doc.id !== onboardingObjectKey(path)) {
-      throw pendingAccountantFileError();
-    }
+    if (!generation || !path) continue;
     try {
       await bucket.file(path, { generation }).delete({ ignoreNotFound: true });
-      await doc.ref.update({ status: 'purged' });
+      await doc.ref.update({ status: 'purged' }, { lastUpdateTime: doc.updateTime });
     } catch {
-      throw pendingAccountantFileError();
+      // An expired attempt can still be quarantined in the transaction when removal is unavailable.
     }
   }
 }
@@ -140,8 +156,17 @@ export async function discardRejectedAccountantFile(file: RemovableAccountantArt
   } catch {
     try {
       await file.delete({ ignoreNotFound: true });
-    } catch {
-      console.warn('O arquivo de uma correção recusada continua no manifesto de limpeza da admissão.');
+    } catch (cause) {
+      reportSystemError({
+        source: 'hr-onboarding',
+        operation: 'accountant-file-discard',
+        error: new AppError({
+          code: 'ACCOUNTANT_FILE_DISCARD_FAILED',
+          kind: 'TRANSIENT_EXTERNAL',
+          safeMessage: 'O arquivo da correção recusada permanece no manifesto de limpeza.',
+          cause,
+        }),
+      });
       return false;
     }
   }
@@ -174,15 +199,28 @@ export async function saveAccountantFileCorrection(
   if (!generation) throw pendingAccountantFileError();
   try {
     await saveAccountantCorrection(snapshot, async (tx) => {
+      const attempt = await tx.get(manifest);
+      if (attempt.get('status') !== 'uploading' || attempt.get('cleanupPending') === true
+        || accountantUploadExpired(attempt)) throw pendingAccountantFileError();
       await save(tx);
       tx.update(manifest, { status: 'stored', generation: String(generation), storedAt: FieldValue.serverTimestamp() });
     });
   } catch (error) {
     if (isAccountantCorrectionConflict(error)) {
-      await manifest.update({ cleanupPending: true, generation: String(generation) });
-      const rejected = file.bucket.file(file.name, { generation });
-      if (await discardRejectedAccountantFile(rejected, error)) {
-        await manifest.update({ status: 'purged' }).catch(() => undefined);
+      const marked = await hrDbAdmin.runTransaction(async (tx) => {
+        const attempt = await tx.get(manifest);
+        if (attempt.get('status') !== 'uploading' || accountantUploadExpired(attempt)) return false;
+        tx.update(manifest, { cleanupPending: true, generation: String(generation) });
+        return true;
+      });
+      if (marked) {
+        const attempt = await manifest.get();
+        if (attempt.get('status') === 'uploading' && attempt.get('cleanupPending') === true) {
+          const rejected = file.bucket.file(file.name, { generation });
+          if (await discardRejectedAccountantFile(rejected, error)) {
+            await manifest.update({ status: 'purged' }, { lastUpdateTime: attempt.updateTime }).catch(() => undefined);
+          }
+        }
       }
     }
     throw error;

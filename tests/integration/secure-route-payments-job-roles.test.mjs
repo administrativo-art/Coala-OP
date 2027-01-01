@@ -1284,3 +1284,118 @@ test('P6: concluir aguarda upload ativo e só recupera o PDF interno já recusad
     await Promise.all([file.delete({ ignoreNotFound: true }), kept.delete({ ignoreNotFound: true }), hrDbAdmin.recursiveDelete(ref)]);
   }
 });
+
+for (const late of [false, true]) {
+test(`P15: prazo libera conclusão e mantém privado o upload ${late ? 'concluído com atraso' : 'interrompido antes da geração'}`, async () => {
+  assert.ok(process.env.FIREBASE_STORAGE_EMULATOR_HOST?.startsWith('127.0.0.1:'));
+  const { Timestamp } = await import('firebase-admin/firestore');
+  const { adminApp } = await import('../../src/lib/firebase-admin.ts');
+  const { firebaseClientConfig } = await import('../../src/lib/firebase-client-config.ts');
+  const { getStorage } = await import('firebase-admin/storage');
+  const { onboardingObjectKey } = await import('../../src/lib/hr/onboarding-upload-scope.server.ts');
+  const { saveAccountantFileCorrection } = await import('../../src/features/hr/accountant/correction-guard.server.ts');
+  const detail = await import('../../src/app/api/hr/onboarding/[id]/route.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-interrupted-upload');
+  const call = () => detail.PATCH(request('PATCH', '/api/hr/onboarding/' + ref.id, admin, { action: 'complete' }),
+    { params: Promise.resolve({ id: ref.id }) });
+  const path = `hr/onboarding/${ref.id}/generated/accountant-forms/33333333-3333-4333-8333-333333333333.pdf`;
+  const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(path);
+  const manifest = ref.collection('documentFiles').doc(onboardingObjectKey(path));
+  const bytes = Buffer.from('arquivo de controle sem geração conferida');
+  let finishMetadataRead;
+  let reachMetadataRead;
+  const metadataStarted = new Promise(resolve => { reachMetadataRead = resolve; });
+  const finishMetadata = new Promise(resolve => { finishMetadataRead = resolve; });
+  const interruptedFile = { name: path, bucket: file.bucket, getMetadata: async () => {
+    reachMetadataRead();
+    if (!late) throw new Error('synthetic transport interruption');
+    await finishMetadata;
+    return file.getMetadata();
+  } };
+  await ref.set({ workspaceId: 'coala', unitId: 'a', currentStage: 'integration', status: 'integration_pending',
+    collaboratorUserId: 'synthetic-collaborator', accessProvisioning: { status: 'completed', email: { status: 'delivered' } },
+    firstAccess: { status: 'used' }, integrationAlerts: [{ id: 'bizneo_id', status: 'resolved' }, { id: 'pdv_id', status: 'resolved' }] });
+  try {
+    const attempted = assert.rejects(saveAccountantFileCorrection(await ref.get(), interruptedFile, 'accountant_form',
+      () => file.save(bytes, { resumable: false }), tx => tx.update(ref, { 'accountantWorkflow.latestFormId': 'never-linked' })),
+    late ? { code: 'ACCOUNTANT_PROCESS_CLOSED' } : /synthetic transport interruption/);
+    if (late) await Promise.race([metadataStarted, attempted]);
+    else await attempted;
+    assert.equal((await call()).status, 409);
+    assert.equal((await manifest.get()).get('generation'), undefined);
+    await manifest.update({ createdAt: Timestamp.fromMillis(Date.now() - 11 * 60_000) });
+
+    const completed = await call();
+    assert.equal(completed.status, 200, JSON.stringify(await payload(completed)));
+    finishMetadataRead();
+    await attempted;
+    assert.equal((await ref.get()).get('status'), 'completed');
+    assert.equal((await ref.get()).get('accountantWorkflow.latestFormId'), undefined);
+    const expired = await manifest.get();
+    assert.equal(expired.get('status'), 'quarantined');
+    assert.equal(expired.get('generation'), undefined);
+    assert.deepEqual((await file.download())[0], bytes);
+  } finally {
+    finishMetadataRead();
+    await Promise.all([file.delete({ ignoreNotFound: true }), hrDbAdmin.recursiveDelete(ref)]);
+  }
+});
+}
+
+test('P15: Acervo só lista e entrega ficha do contador cuja versão foi gravada', async () => {
+  assert.ok(process.env.FIREBASE_STORAGE_EMULATOR_HOST?.startsWith('127.0.0.1:'));
+  const { createHash } = await import('node:crypto');
+  const { getStorage } = await import('firebase-admin/storage');
+  const { adminApp } = await import('../../src/lib/firebase-admin.ts');
+  const { firebaseClientConfig } = await import('../../src/lib/firebase-client-config.ts');
+  const { onboardingObjectKey } = await import('../../src/lib/hr/onboarding-upload-scope.server.ts');
+  const { defaultAdminPermissions } = await import('../../src/types/index.ts');
+  const { admissionArchivePage, readAdmissionArchiveFile } = await import('../../src/features/documents/central/admission-archive.server.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-quarantined-registry');
+  const signature = hrDbAdmin.collection('hrSignatureRequests').doc('signature_bundle_' + ref.id);
+  const packageRef = hrDbAdmin.collection('employeeDocuments').doc('routes-accountant-quarantined-package');
+  const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
+  const bytes = Buffer.from('%PDF-ficha sintética');
+  const hashSha256 = createHash('sha256').update(bytes).digest('hex');
+  const prefix = `hr/onboarding/${ref.id}/accountant/registry/`;
+  const [quarantined, stored, legacy] = ['1', '2', '3'].map(id => id.repeat(8) + '-1111-4111-8111-111111111111');
+  const access = { workspace_id: 'coala', isDefaultAdmin: true, permissions: defaultAdminPermissions,
+    userDoc: { id: 'routes-admin' }, decoded: { uid: 'routes-admin' } };
+  const cursor = Buffer.from(JSON.stringify({ v: 1, parent: ref.id, family: 'registry', id: '' })).toString('base64url');
+  try {
+    await ref.set({ workspaceId: 'coala', unitId: 'a', currentStage: 'done', status: 'completed', completedAt: '2027-01-01T00:00:00Z' });
+    const signedStoragePath = 'synthetic/signed-package.pdf';
+    await signature.set({ onboardingId: ref.id, status: 'signed', archivedDocumentId: packageRef.id, signedStoragePath, signedHash: hashSha256 });
+    await packageRef.set({ documentTypeCode: 'ADMISSION_PACKAGE', sourceOnboardingId: ref.id, signatureRequestId: signature.id,
+      signatureStatus: 'signed', storagePath: signedStoragePath, contentHash: hashSha256 });
+    for (const versionId of [quarantined, stored, legacy]) {
+      const file = bucket.file(prefix + versionId + '.pdf');
+      await file.save(bytes, { resumable: false, metadata: {
+        contentType: 'application/pdf', metadata: { onboardingId: ref.id, versionId, hashSha256 },
+      } });
+      const [metadata] = await file.getMetadata();
+      if (versionId !== legacy) await ref.collection('documentFiles').doc(onboardingObjectKey(file.name)).set({
+        onboardingId: ref.id, path: file.name, status: versionId === quarantined ? 'quarantined' : 'stored',
+        ...(versionId === stored ? { generation: String(metadata.generation) } : {}),
+      });
+      if (versionId !== quarantined) await ref.collection('accountantRegistryVersions').doc(versionId).set({
+        versionId, storagePath: file.name, hashSha256,
+      });
+    }
+
+    const page = await admissionArchivePage(access, 10, cursor, ref.id);
+    assert.deepEqual(page.items.map(item => item.id), [`registry:${stored}.pdf`, `registry:${legacy}.pdf`]);
+    await assert.rejects(readAdmissionArchiveFile(access, `registry:${quarantined}.pdf`, ref.id), { code: 'ADMISSION_ARCHIVE_NOT_FOUND' });
+    assert.deepEqual((await readAdmissionArchiveFile(access, `registry:${stored}.pdf`, ref.id)).bytes, bytes);
+    assert.deepEqual((await readAdmissionArchiveFile(access, `registry:${legacy}.pdf`, ref.id)).bytes, bytes);
+    const permissions = structuredClone(defaultAdminPermissions);
+    permissions.hr.formalization.sensitiveData.view = false;
+    const withoutCpf = { ...access, permissions, isDefaultAdmin: false, userDoc: { ...access.userDoc, unitAccessScope: 'all' } };
+    assert.deepEqual((await admissionArchivePage(withoutCpf, 10, cursor, ref.id)).items, []);
+    await assert.rejects(readAdmissionArchiveFile(withoutCpf, `registry:${stored}.pdf`, ref.id), { code: 'ADMISSION_ARCHIVE_NOT_FOUND' });
+    assert.equal((await bucket.file(prefix + quarantined + '.pdf').exists())[0], true);
+  } finally {
+    await Promise.all([hrDbAdmin.recursiveDelete(ref), signature.delete(), packageRef.delete(),
+      ...[quarantined, stored, legacy].map(id => bucket.file(prefix + id + '.pdf').delete({ ignoreNotFound: true }))]);
+  }
+});

@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { confirmedOnboardingPublicPrefix } from "@/lib/hr/onboarding-upload-scope.server";
+import { confirmedOnboardingPublicPrefix, onboardingObjectKey } from "@/lib/hr/onboarding-upload-scope.server";
 import { admissionArchiveReady } from "@/lib/hr/admission-archive-lifecycle.server";
 import { FieldPath, type Query } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
@@ -10,7 +10,7 @@ import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { serializeHrValue, type HrAccess } from "@/features/hr/lib/server-access";
 import { canAccessUnit } from "@/lib/unit-access";
-import { hasFormalizationPermission } from "@/lib/hr-formalization-permissions";
+import { canViewOnboardingCpf, hasFormalizationPermission } from "@/lib/hr-formalization-permissions";
 import { onboardingDocumentTypeCode } from "@/lib/hr/onboarding-document-classification";
 import { getDocumentTypeConfig } from "@/lib/hr/employee-document-catalog";
 import { canAccessDocument } from "@/lib/hr/employee-document-access";
@@ -49,6 +49,7 @@ function accessContext(actor: ServerUserContext) {
 function permitted(actor: ServerUserContext, family: Family, slot: Record<string, unknown> | null, process: Record<string, unknown>, context: Awaited<ReturnType<typeof accessContext>>) {
   const action = family === "aso" ? "aso.view" : family === "registry" ? "accountant.view" : "view";
   if (!hasFormalizationPermission(actor.permissions, action, actor.isDefaultAdmin)) return false;
+  if (family === "registry" && !canViewOnboardingCpf(actor.permissions, actor.isDefaultAdmin)) return false;
   const code = family === "aso" ? process.asoExamType === "dismissal" ? "ASO_DISMISSAL" : "ASO_ADMISSION" : family === "registry" ? "EMPLOYEE_REGISTRATION" : onboardingDocumentTypeCode({ id: String(slot?.id ?? ""), label: String(slot?.label ?? ""), documentTypeCode: text(slot?.documentTypeCode) ?? undefined });
   const config = getDocumentTypeConfig(code);
   return canAccessDocument({ documentTypeCode: config.code, category: config.category, accessLevel: config.defaultAccessLevel }, context.subject, context.settings.visibilityConfig).allowed;
@@ -62,6 +63,21 @@ function prefix(process: Record<string, unknown>, parent: string, family: Family
 }
 const bucket = () => getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
 type Reference = { path: string; hash: string; name: string; mime: string; generation?: string; metadataSlot?: string };
+
+async function confirmedRegistryVersion(parent: string, path: string, generation: string, metadata: Record<string, unknown>) {
+  const { versionId, hashSha256 } = metadata;
+  if (!safeId(versionId) || !validHash(hashSha256) || path !== `hr/onboarding/${parent}/accountant/registry/${versionId}.pdf`) return false;
+  const ref = hrDbAdmin.collection("onboardingProcesses").doc(parent);
+  const [version, manifest] = await hrDbAdmin.getAll(
+    ref.collection("accountantRegistryVersions").doc(versionId),
+    ref.collection("documentFiles").doc(onboardingObjectKey(path)),
+  );
+  if (version.get("storagePath") !== path || version.get("hashSha256") !== hashSha256) return false;
+  // Earlier successful uploads have a committed version and no private manifest.
+  return !manifest.exists || (manifest.get("status") === "stored" && manifest.get("path") === path
+    && manifest.get("onboardingId") === parent && manifest.get("generation") === generation);
+}
+
 async function slotReference(actor: ServerUserContext, parent: string, process: Record<string, unknown>, slot: Record<string, unknown>): Promise<Reference | null> {
   if (!validHash(slot.fileHashSha256)) return null;
   const path = text(slot.filePath);
@@ -117,6 +133,7 @@ export async function admissionArchivePage(actor: ServerUserContext, limit: numb
     if (!safeId(name)) continue; // Never descend into a different artifact family.
     const custom = metadata.metadata ?? {};
     if (custom.onboardingId !== parent || !validHash(custom.hashSha256)) continue;
+    if (family === "registry" && !await confirmedRegistryVersion(parent, file.name, String(metadata.generation), custom)) continue;
     const mime = String(metadata.contentType ?? "application/octet-stream");
     items.push({ id: `${family}:${name}`, title: family === "aso" ? "ASO enviado" : "Ficha de registro recebida",
       mimeType: mime, available: true, pdfAvailable: mime === "application/pdf", fileUrl: url(source, parent, `${family}:${name}`), updatedAt: text(metadata.timeCreated) ?? text(metadata.updated),
@@ -148,7 +165,9 @@ export async function readAdmissionArchiveFile(actor: ServerUserContext, id: str
     const [metadata] = await bucket().file(path).getMetadata();
     const custom = metadata.metadata ?? {};
     if (!permitted(actor, family, null, process, context) || custom.onboardingId !== parent || !validHash(custom.hashSha256)) throw unavailable();
-    reference = { path, hash: String(custom.hashSha256).toLowerCase(), name: String(custom.originalName ?? (family === "aso" ? "ASO enviado" : "Ficha de registro recebida")), mime: String(metadata.contentType ?? "application/octet-stream"), generation: String(metadata.generation) };
+    const generation = String(metadata.generation);
+    if (family === "registry" && !await confirmedRegistryVersion(parent, path, generation, custom)) throw unavailable();
+    reference = { path, hash: String(custom.hashSha256).toLowerCase(), name: String(custom.originalName ?? (family === "aso" ? "ASO enviado" : "Ficha de registro recebida")), mime: String(metadata.contentType ?? "application/octet-stream"), generation };
   }
   if (!["application/pdf", "image/jpeg", "image/png"].includes(reference.mime)) throw unavailable();
   const [bytes] = await bucket().file(reference.path, reference.generation ? { generation: reference.generation } : undefined).download();

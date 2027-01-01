@@ -1,4 +1,4 @@
-import { assertNoPendingAccountantFile, retryRejectedAccountantFiles } from '@/features/hr/accountant/correction-guard.server';
+import { resolvePendingAccountantFiles, retryRejectedAccountantFiles } from '@/features/hr/accountant/correction-guard.server';
 import { accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
 import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { ONBOARDING_FIELD_NOTE_MAX, ONBOARDING_FIELD_REASONS, onboardingCorrectionFields, onboardingFieldCorrectionsPending, readFieldCorrections, upsertFieldCorrection } from "@/lib/hr/onboarding-field-corrections";
@@ -1597,7 +1597,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     if ((action === 'cancel' || action === 'complete') && accountantSendInProgress(current.get('accountantWorkflow'), Date.now())) {
       throw new AppError({ code: 'ACCOUNTANT_SEND_IN_PROGRESS', kind: 'CONFLICT', safeMessage: 'Aguarde o envio ao contador terminar antes de encerrar a integração.' });
     }
-    if (action === 'complete') await assertNoPendingAccountantFile(tx, ref);
+    if (action === 'complete') await resolvePendingAccountantFiles(tx, ref);
     tx.set(ref, update, { merge: true });
     if (action === 'mark_field_correction' || action === 'clear_field_correction') {
       tx.create(ref.collection('audit').doc(), {
