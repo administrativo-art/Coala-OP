@@ -15,6 +15,9 @@ const { buildCashClosureFromPdv } = await import("../../src/features/financial/c
 const { upsertClosureFromPdv, saveCashClosureDraft, getCashClosure } = await import("../../src/features/financial/cash-closures/repository.server");
 const { createCashCountingSession } = await import("../../src/features/financial/cash-counting-sessions/repository.server");
 const { stonePixFileId } = await import("../../src/lib/integrations/stone/pix-conciliation");
+const { queryDailySales } = await import("../../src/features/financial/sales-reconciliation/query");
+const { readPixSalesSource } = await import("../../src/features/financial/sales-reconciliation/pix-source.server");
+const { saveDailySalesReview } = await import("../../src/features/financial/sales-reconciliation/review-state.server");
 
 test("HTTP autenticado: sangria → despesa única → contagem → DRE; Pix retido sem novo débito", { timeout: 240_000 }, async t => {
   const reservation = createServer().listen(0, "127.0.0.1");
@@ -90,20 +93,66 @@ test("HTTP autenticado: sangria → despesa única → contagem → DRE; Pix ret
   assert.equal(expense.totalValue, 10); assert.equal(expense.competenceMonth, "2026-08");
   assert.equal(summary.dreRevenueTotalCents - expense.totalValue * 100 - summary.dreCashShortageTotalCents + summary.dreCashSurplusTotalCents, 8000);
 
-  const request = { mappingId: "api-e2e-mapping", kioskId, stoneCode: "123", referenceDate: date, source: "pix" };
+  const salesRequest = { mappingId: "api-e2e-mapping", kioskId, stoneCode: "123", referenceDate: date };
+  const request = { ...salesRequest, source: "pix" };
+  const mapping = { id: request.mappingId, workspaceId, kioskId, accountId: "api-e2e-bank",
+    stoneCodes: [request.stoneCode], terminalIds: [], status: "active" as const, validFrom: "2026-01-01", validTo: null };
+  const feeRecognitionPolicy = { version: 1, enabled: true, variableAccountId: "api-e2e-fee-variable",
+    financialAccountId: "api-e2e-fee-financial", closedThroughMonth: null, closedPeriods: [], contracts: [] };
   await financial.collection("bankAccounts").doc("api-e2e-bank").set({ workspaceId });
-  await financial.collection("stoneMerchantMappings").doc(request.mappingId).set({ id: request.mappingId, workspaceId, kioskId, accountId: "api-e2e-bank", stoneCodes: ["123"], terminalIds: [], status: "active", validFrom: "2026-01-01", validTo: null });
+  await financial.collection("stoneMerchantMappings").doc(request.mappingId).set({ ...mapping, feeRecognitionPolicy });
+  for (const [accountId, drePosition] of [
+    [feeRecognitionPolicy.variableAccountId, "custos_variaveis"],
+    [feeRecognitionPolicy.financialAccountId, "despesas_financeiras"],
+  ]) {
+    await financial.collection("accounts").doc(accountId).set({
+      workspaceId, name: accountId, active: true, isGroup: false, dre_position: drePosition, is_dre_account: true,
+    });
+  }
   const document = "12345678000199", sourceHash = "a".repeat(64), file = financial.collection("stonePixConciliationFiles").doc(stonePixFileId(document, date));
   await file.set({ workspaceId, document, referenceDate: date, status: "processed", schemaVersion: 1, sourceHash, summary: { transactionCount: 1 } });
   await file.collection("transactions").doc("event").set({ rowId: "b".repeat(64), sourceHash, status: "paid", paymentMethod: "pix", merchantIdentity: { version: 1, status: "identified", stoneCode: "123", terminalSerialNumber: "terminal" }, reviewEvidence: { version: 1, eventId: "api-e2e-event", e2eId: "api-e2e-e2e", refundId: null, createdAtUtc: "2026-09-01T02:59:00Z", providerDateTimeUtc: "2026-09-01T03:01:00Z", eventKind: "payment", amounts: { gross: 1000, paid: 1000, canceled: 0, fee: 5, operation: 1000 }, issues: [], candidateForReview: true } });
-  const feePath = "/api/financial/acquirer-fees", feePreview = await call(feePath, { action: "preview", request });
+  const feePath = "/api/financial/acquirer-fees";
+  await t.test("HTTP taxas Stone: ação legada create retorna 400 antes da autorização", async () => {
+    const legacyPreview = await call(feePath, { action: "preview", request });
+    assert.equal(legacyPreview.status, 200, JSON.stringify(legacyPreview.data));
+    const fee = legacyPreview.data.batches[0];
+    assert.ok(fee, JSON.stringify(legacyPreview.data));
+    const legacyInput = { action: "create", request, batchId: fee.id, fingerprint: fee.fingerprint,
+      accountPlanId: "api-e2e-account", resultCenterId: "api-e2e-center", confirmedNoManualExpense: true };
+    for (const access of [token, restricted]) {
+      const result = await call(feePath, legacyInput, "POST", access);
+      assert.equal(result.status, 400, JSON.stringify(result.data));
+      assert.equal(result.data.error.code, "FEE_ACTION_INVALID");
+    }
+  });
+
+  // Record a reviewed Pix sale with a synthetic PDV coupon and the seeded Stone file.
+  const stoneHeader = `<Header><StoneCode>${request.stoneCode}</StoneCode><ReferenceDate>${date.replaceAll("-", "")}</ReferenceDate><LayoutVersion>2.2</LayoutVersion><FileId>${date}</FileId><GenerationDateTime>20260901060000</GenerationDateTime></Header>`;
+  const reviewTime = new Date("2026-09-01T12:00:00Z");
+  const sales = await queryDailySales(salesRequest, { isDefaultAdmin: true, workspace_id: workspaceId }, {
+    resolveBinding: async () => ({ mapping, pdvFilialId: "999" }),
+    readPdv: async () => [{ codcupom: "api-e2e-pix-coupon", dtrecebimento: `${date} 23:59:00`,
+      valortotal: "10.00", formaPgtos: [{ nome: "PIX", valortotal: "10.00" }] }],
+    readStone: async () => `<Conciliation>${stoneHeader}<FinancialTransactions/><FinancialTransactionsAccounts/></Conciliation>`,
+    readPix: readPixSalesSource,
+    now: () => reviewTime,
+  });
+  const review = await saveDailySalesReview(sales, actor.userId, reviewTime);
+  assert.equal(review.status, "closed", JSON.stringify(sales.cases));
+
+  const feePreview = await call(feePath, { action: "preview_sales", request });
   assert.equal(feePreview.status, 200, JSON.stringify(feePreview.data));
   const fee = feePreview.data.batches[0]; assert.ok(fee, JSON.stringify(feePreview.data));
-  const feeInput = { action: "create", request, batchId: fee.id, fingerprint: fee.fingerprint, accountPlanId: "api-e2e-account", resultCenterId: "api-e2e-center", confirmedNoManualExpense: true };
-  assert.equal((await call(feePath, feeInput, "POST", restricted)).status, 403);
+  const feeInput = { action: "recognize_sale", request, batchId: fee.id, fingerprint: fee.fingerprint,
+    resultCenterId: "api-e2e-center", expectedRevision: 0, confirmedNoManualExpense: true };
+  const denied = await call(feePath, feeInput, "POST", restricted);
+  assert.equal(denied.status, 403, JSON.stringify(denied.data));
+  assert.equal(denied.data.error.code, "ACQUIRER_FEE_FORBIDDEN");
   const posted = await call(feePath, feeInput), repeated = await call(feePath, feeInput);
   assert.equal(posted.status, 200, JSON.stringify(posted.data)); assert.equal(repeated.status, 200, JSON.stringify(repeated.data));
   assert.equal(posted.data.record.expenseId, repeated.data.record.expenseId);
+  assert.equal(repeated.data.idempotent, true);
   const feeExpense = (await financial.collection("expenses").doc(posted.data.record.expenseId).get()).data(); assert.ok(feeExpense);
   assert.equal(feeExpense.competenceMonth, "2026-08"); assert.equal(feeExpense.sourceSettlement.settledOn, "2026-09-01");
   assert.equal(feeExpense.cashEffectIncludedInNetReceivable, true);
@@ -115,7 +164,7 @@ test("HTTP autenticado: sangria → despesa única → contagem → DRE; Pix ret
       db.collection("productSimulations").doc(simulationId).set({ name: "Ficha fictícia", totalCmv: 999 }),
       db.collection("productSimulationItems").doc("api-cmv-random-item").set({ simulationId, baseProductId: ingredientId, quantity: 2, useDefault: true }),
       db.collection("baseProducts").doc(ingredientId).set({ name: "Leite fictício", category: "Volume", unit: "l", initialCostPerUnit: 1, lastEffectivePrice: { pricePerUnit: 3 } }),
-      saleRef.set({ kioskId, year: 2026, month: 8, day: 31, createdAt: "2026-08-31T12:00:00Z", items: [saleItem] }),
+      saleRef.set({ workspaceId, kioskId, year: 2026, month: 8, day: 31, createdAt: "2026-08-31T12:00:00Z", items: [saleItem] }),
     ]);
     const sourcePath = `/api/financial/dre/source-data?kioskId=${kioskId}&period=${period}`;
     const cmvPath = "/api/financial/dre/cmv-closure";
@@ -127,7 +176,7 @@ test("HTTP autenticado: sangria → despesa única → contagem → DRE; Pix ret
     const makeClose = (view: { revision: number; sourceFingerprint: string }) => ({ action: "close", kioskId, period,
       expectedRevision: view.revision, expectedSourceFingerprint: view.sourceFingerprint, salesReviewed: true });
     let view = await readCmv();
-    assert.equal(view.totalCmv, 12); assert.equal(view.status, "open");
+    assert.equal(view.totalCmv, 12, JSON.stringify(view.diagnostics)); assert.equal(view.status, "open");
     const readerToken = await user("cmv-reader", false);
     await db.collection("profiles").doc("cmv-reader").update({ permissions: { financial: { view: true, dre: true } } });
     await db.collection("users").doc("cmv-reader").update({ unitIds: [kioskId] });
