@@ -482,7 +482,7 @@ export function Header({ onMenuClick, tasks, gutterClassName = "mx-4 md:mx-8" }:
   const current = crumbs[crumbs.length - 1] ?? fallback.current;
 
   return (
-    <header className={cn("sticky top-3 z-30 mt-3", gutterClassName)}>
+    <header className={cn("z-30 mt-3", pathname === "/dashboard/dp/requests" ? "relative" : "sticky top-3", gutterClassName)}>
       {/* Barra fina e flutuante, no mesmo desenho da barra lateral */}
       <div className="flex h-11 items-center gap-3 rounded-ds-card-lg bg-ds-dark px-3 text-ds-on-dark shadow-ds-panel ring-1 ring-white/10 lg:px-4">
         <Button
