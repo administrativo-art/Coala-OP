@@ -380,6 +380,136 @@ test('accountant methods enforce identity and permission before privileged files
   }
 });
 
+
+test('P5: não entrega PDF anterior após troca ou retirada do documento protegido', async () => {
+  const { getStorage } = await import('firebase-admin/storage');
+  const { adminApp } = await import('../../src/lib/firebase-admin.ts');
+  const { firebaseClientConfig } = await import('../../src/lib/firebase-client-config.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-p5-previous-protected-form');
+  const context = { params: Promise.resolve({ id: ref.id }) };
+  const path = '/api/hr/onboarding/' + ref.id + '/accountant-workflow?asset=form';
+  const uid = 'routes-p5-previous-form-accountant';
+  const token = await actor(uid, { permissions: { hr: { formalization: { accountant: { view: true }, sensitiveData: { view: true } } } } });
+  await dbAdmin.collection('users').doc(uid).update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+  const storagePath = `hr/onboarding/${ref.id}/generated/accountant-forms/synthetic.pdf`;
+  const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath);
+  const originalDocument = { id: 'identity', status: 'approved', extractedFields: { maritalStatus: 'Solteiro(a)' } };
+  try {
+    await ref.set({
+      workspaceId: 'coala', unitId: 'a',
+      publicFormAnswers: { maritalStatus: 'Casado(a)' },
+      accountantWorkflow: { latestFormId: 'synthetic', formData: { maritalStatus: 'Solteiro(a)' } },
+      documents: [originalDocument],
+    });
+    await ref.collection('generatedDocuments').doc('synthetic').set({ storagePath, fileName: 'synthetic.pdf' });
+    await file.save(Buffer.from('%PDF-1.4\nDADO-SINTETICO'));
+    const current = await accountant.GET(request('GET', path, token), context);
+    assert.equal(current.status, 200);
+    assert.equal(current.headers.get('content-type'), 'application/pdf');
+    assert.match(await current.text(), /DADO-SINTETICO/);
+
+    for (const documents of [
+      [{ id: 'replacement', status: 'approved', extractedFields: { maritalStatus: 'Divorciado(a)' } }],
+      [],
+    ]) {
+      await ref.update({ documents });
+      const stale = await accountant.GET(request('GET', path, token), context);
+      assert.equal(stale.status, 409);
+      assert.doesNotMatch(await stale.text(), /DADO-SINTETICO|Solteiro|Casado|Divorciado/);
+    }
+    await ref.update({ documents: [originalDocument], 'accountantWorkflow.latestFormRequiresRegeneration': true });
+    const obsolete = await accountant.GET(request('GET', path, token), context);
+    assert.equal(obsolete.status, 409);
+    assert.doesNotMatch(await obsolete.text(), /DADO-SINTETICO/);
+  } finally {
+    await Promise.all([
+      hrDbAdmin.recursiveDelete(ref),
+      file.delete({ ignoreNotFound: true }),
+      authAdmin.deleteUser(uid),
+      dbAdmin.collection('users').doc(uid).delete(),
+      dbAdmin.collection('profiles').doc(uid).delete(),
+    ]);
+  }
+});
+
+test('P5: geração recusa CNPJ e escolaridade ausentes mesmo com os demais campos preenchidos', async () => {
+  const form = await import('../../src/app/api/hr/onboarding/[id]/accountant-form/route.tsx');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-p5-required-fields');
+  const path = '/api/hr/onboarding/' + ref.id + '/accountant-form';
+  const context = { params: Promise.resolve({ id: ref.id }) };
+  await ref.set({
+    workspaceId: 'coala', unitId: 'a', currentStage: 'accountant', status: 'accountant_pending',
+    expectedAdmissionDate: '2027-01-04', monthlySalary: 1800,
+    asoWorkflow: { asoDocument: { status: 'approved' } },
+    publicFormAnswers: { ctpsNumber: '12345', ctpsSeries: '0001' },
+    accountantWorkflow: { formData: {
+      companyName: 'Empresa sintética', employeeName: 'Pessoa sintética', employeeCpf: '12345678909',
+      maritalStatus: 'Solteiro(a)', jobFunction: 'Atendimento', probationContract: '30 dias',
+      weeklyRest: 'Conforme escala', workSchedule: 'Escala sintética',
+    } },
+  });
+  try {
+    assert.equal((await form.POST(request('POST', path, nobody), context)).status, 403);
+    const result = await form.POST(request('POST', path, admin), context);
+    assert.equal(result.status, 409);
+    const responseText = await result.text();
+    assert.match(responseText, /CNPJ da empresa/);
+    assert.match(responseText, /Escolaridade/);
+    assert.doesNotMatch(responseText, /12345678909|Pessoa sintética/);
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 0);
+
+    const save = (formData) => accountant.PATCH(request('PATCH', '/api/hr/onboarding/' + ref.id + '/accountant-workflow', admin, {
+      action: 'set_form_data', formData,
+    }), context);
+    assert.equal((await save({ employerCnpj: '11.222.333/0001-81' })).status, 200);
+    const stillMissing = await form.POST(request('POST', path, admin), context);
+    assert.equal(stillMissing.status, 409);
+    const stillMissingText = await stillMissing.text();
+    assert.match(stillMissingText, /Escolaridade/);
+    assert.doesNotMatch(stillMissingText, /CNPJ da empresa/);
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 0);
+
+    assert.equal((await save({ educationLevel: 'Ensino médio' })).status, 200);
+    await ref.update({
+      'accountantWorkflow.formData.maritalStatus': null,
+      documents: [{ id: 'identity', status: 'approved', required: false, extractedFields: { maritalStatus: 'Solteiro(a)' } }],
+    });
+    const generated = await form.POST(request('POST', path, admin), context);
+    assert.equal(generated.status, 200);
+    assert.equal(generated.headers.get('content-type'), 'application/pdf');
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 1);
+    assert.equal((await ref.get()).data().accountantWorkflow.formData.maritalStatus, null);
+
+    await ref.update({
+      'publicFormAnswers.maritalStatus': 'Casado(a)',
+      'accountantWorkflow.formData.maritalStatus': 'Solteiro(a)',
+    });
+    for (let generation = 0; generation < 2; generation++) {
+      const regenerated = await form.POST(request('POST', path, admin), context);
+      assert.equal(regenerated.status, 200);
+      assert.equal((await ref.get()).data().accountantWorkflow.formData.maritalStatus, 'Solteiro(a)');
+    }
+    const accountantWithoutDocuments = await actor('routes-p5-accountant-without-docs', {
+      permissions: { hr: { formalization: { accountant: { manage: true }, sensitiveData: { view: true } } } },
+    });
+    await dbAdmin.collection('users').doc('routes-p5-accountant-without-docs').update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+    for (const documents of [
+      [{ id: 'new-identity', status: 'approved', required: false, extractedFields: { maritalStatus: 'Divorciado(a)' } }],
+      [],
+    ]) {
+      await ref.update({ documents });
+      const protectedForm = await form.POST(request('POST', path, accountantWithoutDocuments), context);
+      assert.equal(protectedForm.status, 409);
+      const reason = await protectedForm.text();
+      assert.match(reason, /conferência do estado civil/);
+      assert.doesNotMatch(reason, /Solteiro|Casado|Divorciado/);
+    }
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 3);
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
 test('admissão interna limita lista, cursor, detalhes, documentos e alterações à unidade e ao workspace', async () => {
   const routes = {
     '': await import('../../src/app/api/hr/onboarding/[id]/route.ts'),
