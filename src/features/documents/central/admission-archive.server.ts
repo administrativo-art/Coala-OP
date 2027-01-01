@@ -15,6 +15,7 @@ import { onboardingDocumentTypeCode } from "@/lib/hr/onboarding-document-classif
 import { getDocumentTypeConfig } from "@/lib/hr/employee-document-catalog";
 import { canAccessDocument } from "@/lib/hr/employee-document-access";
 import { loadEmployeeDocumentAccessSettings, buildEmployeeDocumentAccessSubject } from "@/features/hr/lib/employee-document-access-server";
+import { accountantRegistryVersionRef } from "@/features/hr/accountant/registry-upload.server";
 import { contextWorkspaceAllowed } from "./context-archive-access";
 import { AppError } from "@/lib/observability/app-error";
 
@@ -69,8 +70,9 @@ async function confirmedRegistryVersion(parent: string, path: string, generation
   if (!safeId(versionId) || !validHash(hashSha256) || path !== `hr/onboarding/${parent}/accountant/registry/${versionId}.pdf`) return false;
   const ref = hrDbAdmin.collection("onboardingProcesses").doc(parent);
   const [version, manifest] = await hrDbAdmin.getAll(
-    ref.collection("accountantRegistryVersions").doc(versionId),
+    accountantRegistryVersionRef(parent, versionId),
     ref.collection("documentFiles").doc(onboardingObjectKey(path)),
+    { fieldMask: ["storagePath", "hashSha256", "status", "path", "onboardingId", "generation"] },
   );
   if (version.get("storagePath") !== path || version.get("hashSha256") !== hashSha256) return false;
   // Earlier successful uploads have a committed version and no private manifest.

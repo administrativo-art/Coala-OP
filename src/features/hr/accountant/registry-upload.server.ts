@@ -67,11 +67,16 @@ export async function prepareAccountantRegistryUpload(
   };
 }
 
+function accountantRegistryVersions(processId: string) {
+  return hrDbAdmin.collection("onboardingProcesses").doc(processId).collection("accountantRegistryVersions");
+}
+
+export function accountantRegistryVersionRef(processId: string, versionId: string) {
+  return accountantRegistryVersions(processId).doc(versionId);
+}
+
 export async function registryUploadAlreadyExists(processId: string, hashSha256: string) {
-  const snapshot = await hrDbAdmin
-    .collection("onboardingProcesses")
-    .doc(processId)
-    .collection("accountantRegistryVersions")
+  const snapshot = await accountantRegistryVersions(processId)
     .where("hashSha256", "==", hashSha256)
     .limit(1)
     .get();
@@ -114,8 +119,7 @@ export async function storeAccountantRegistryUpload(params: {
   };
 
   const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath);
-  const versionRef = hrDbAdmin.collection("onboardingProcesses").doc(params.processId)
-    .collection("accountantRegistryVersions").doc(versionId);
+  const versionRef = accountantRegistryVersionRef(params.processId, versionId);
   const version = {
     ...registryDocument,
     uploader: params.uploader,
