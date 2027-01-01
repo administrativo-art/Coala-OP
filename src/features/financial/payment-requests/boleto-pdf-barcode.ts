@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 
@@ -14,8 +14,8 @@ let readerPrepared = false;
 
 function prepareReader() {
   if (readerPrepared) return;
-  const require = createRequire(import.meta.url);
-  const binary = readFileSync(require.resolve('zxing-wasm/reader/zxing_reader.wasm'));
+  const wasmPath = join(process.cwd(), 'node_modules/zxing-wasm/dist/reader/zxing_reader.wasm');
+  const binary = readFileSync(wasmPath);
   prepareZXingModule({ overrides: { wasmBinary: Uint8Array.from(binary).buffer } });
   readerPrepared = true;
 }
