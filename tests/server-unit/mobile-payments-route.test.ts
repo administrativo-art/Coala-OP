@@ -26,8 +26,11 @@ test("rota de pagamentos do app exige atestação e permissão, valida o escopo,
     "@/features/financial/payment-requests/mobile-view": view,
     "@/features/financial/payment-requests/mobile-context.server": { loadMobileExpenseContexts: async () => new Map(), loadMobilePayeeNames: async () => new Map() },
     "@/features/financial/payment-requests/repository.server": {
-      listPaymentRequestsInStatuses: async (statuses: string[]) => statuses.includes("ready_to_submit")
-        ? Array.from({ length: openCount }, (_, index) => request(`open-${index}`)) : [],
+      listPaymentRequestsInStatuses: async (statuses: string[]) => {
+        if (statuses.includes("ready_to_submit")) return Array.from({ length: openCount }, (_, index) => request(`open-${index}`));
+        if (statuses.includes("awaiting_bank_approval")) return [request("approval", { status: "awaiting_bank_approval", createdAt: "2026-09-01" })];
+        return [];
+      },
       listPaymentRequestsForBeneficiaryReview: async () => ({ truncated: false, requests: [request("review", { status: "paid", beneficiaryVerificationStatus: "divergent" }),
         request("alheio", { workspaceId: "outro", status: "paid", beneficiaryVerificationStatus: "divergent" })] }),
       listPaymentRequests: async () => { recentReads++; return [request("open-0"), request("old", { status: "paid" })]; },
@@ -37,13 +40,15 @@ test("rota de pagamentos do app exige atestação e permissão, valida o escopo,
   const get = async (query = "") => (await GET(new Request(`https://demo.invalid/api/mobile/payments${query}`))).json();
 
   const home = await get("?scope=open");
-  assert.deepEqual(home.payments.map((item: any) => [item.id, item.group]), [["open-0", "send"], ["review", "attention"]]);
+  assert.deepEqual(home.payments.map((item: any) => [item.id, item.group]), [
+    ["open-0", "send"], ["approval", "bank"], ["review", "attention"],
+  ]);
   assert.equal(home.truncated, false);
   assert.equal(recentReads, 0);
   assert.doesNotMatch(JSON.stringify(home), /34191790/);
 
   const screen = await get();
-  assert.deepEqual(screen.payments.map((item: any) => item.id), ["open-0", "old", "review"]);
+  assert.deepEqual(screen.payments.map((item: any) => item.id), ["open-0", "old", "approval", "review"]);
 
   openCount = 500;
   assert.equal((await get("?scope=open")).truncated, true);

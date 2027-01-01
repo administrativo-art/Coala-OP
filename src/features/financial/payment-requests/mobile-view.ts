@@ -33,9 +33,15 @@ export function mobileGroup(request: BankPaymentRequest) {
 }
 
 /** What the expense adds about a payment: what it is for, where and when it belongs. */
-export type MobileExpenseContext = { units: string[]; category: string | null; competence: string | null; supplier: string | null };
+export type MobileExpenseContext = {
+  units: string[]; category: string | null; competence: string | null; supplier: string | null; supplierCnpj?: string;
+};
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
+const cnpj = (value: unknown) => {
+  const digits = text(value)?.replace(/[^\d]/g, "");
+  return digits?.length === 14 ? digits : undefined;
+};
 
 /** Person allocations give only their result centers: no employee name leaves the server. */
 export function mobileExpenseContext(expense: Record<string, unknown>): MobileExpenseContext {
@@ -44,11 +50,14 @@ export function mobileExpenseContext(expense: Record<string, unknown>): MobileEx
   const split = expense.isApportioned ? centers(expense.apportionments) : [];
   const people = split.length ? [] : centers(expense.personAllocations);
   const single = text(expense.resultCenterName) ?? text(expense.resultCenter);
+  const billingIdentity = expense.billingIdentity as { supplierTaxId?: unknown } | undefined;
+  const supplierCnpj = cnpj(billingIdentity?.supplierTaxId);
   return {
     units: split.length ? split : people.length ? people : single ? [single] : [],
     category: text(expense.accountPlanName),
     competence: text(expense.competenceMonth) ?? text(expense.provisionCompetence),
     supplier: text(expense.supplier),
+    ...(supplierCnpj ? { supplierCnpj } : {}),
   };
 }
 
@@ -126,6 +135,8 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
   const beneficiary = request.beneficiarySnapshot;
   const barcode = request.barcodeSnapshot;
   const pix = request.pixCopyPasteSnapshot;
+  const payeeName = text(beneficiary?.name) ?? text(pix?.merchantName);
+  const boletoCnpj = cnpj(barcode?.beneficiaryDocument);
   const asoIssueMonth = mobileAsoRequestedOn(request)?.slice(0, 7) ?? null;
   return {
     id: request.id,
@@ -136,8 +147,9 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
     description: request.description,
     dueDate: barcode?.dueDate ?? pix?.dueDate ?? null,
     scheduledFor: request.scheduledFor ?? barcode?.scheduledFor ?? pix?.scheduledFor ?? null,
-    payeeName: beneficiary?.name ?? pix?.merchantName ?? registryName ?? null,
-    payeeDocument: mobileDocument(beneficiary?.document ?? barcode?.beneficiaryDocument),
+    payeeName,
+    registeredPayeeName: barcode && !payeeName ? registryName ?? null : null,
+    payeeDocument: mobileDocument(barcode?.beneficiaryDocument ?? beneficiary?.document),
     payerName: request.legalEntitySnapshot?.legalName ?? null,
     payerDocument: mobileDocument(request.legalEntitySnapshot?.cnpj),
     createdAt: request.createdAt,
@@ -155,6 +167,7 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
     competence: context?.competence ?? asoIssueMonth,
     // Only a boleto needs it to be recognised; other payments may name a person here.
     supplier: request.paymentRail === "barcode" ? context?.supplier ?? null : null,
+    supplierCnpjMismatch: Boolean(boletoCnpj && context?.supplierCnpj && boletoCnpj !== context.supplierCnpj),
   };
 }
 
@@ -177,12 +190,12 @@ export function mobileBoletoCnpj(request: BankPaymentRequest) {
 }
 
 /** One name per CNPJ: when the registry disagrees with itself, none is shown. */
-export function mobileRegistryNames(rows: Record<string, unknown>[], wanted: ReadonlySet<string>, workspaceId: string) {
+export function mobileRegistryNames(rows: Record<string, unknown>[], wanted: ReadonlySet<string>, workspaceId: string, defaultWorkspaceId: string) {
   const found = new Map<string, Set<string>>();
   for (const row of rows) {
     const cnpj = (text(row.document) ?? text(row.cnpj) ?? "").replace(/\D/g, "");
     const name = text(row.name) ?? text(row.razao_social) ?? text(row.fantasyName);
-    if (!name || !wanted.has(cnpj) || (row.workspaceId && row.workspaceId !== workspaceId)) continue;
+    if (!name || !wanted.has(cnpj) || (row.workspaceId ?? defaultWorkspaceId) !== workspaceId) continue;
     found.set(cnpj, (found.get(cnpj) ?? new Set()).add(name));
   }
   return new Map([...found].filter(([, names]) => names.size === 1).map(([cnpj, names]) => [cnpj, [...names][0]]));

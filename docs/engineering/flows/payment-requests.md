@@ -1,5 +1,13 @@
 # Solicitações de pagamento e Banco Inter
 
+## Identificação e avisos no Coala Go
+
+O detalhe e a lista mostram a identidade do boleto. Quando falta o nome, o app informa “Nome não consta no boleto” e exibe o documento disponível do favorecido. Se o cadastro do workspace conhece um nome único para o CNPJ, o app identifica esse nome como proveniente do cadastro. O fornecedor fica em “Fornecedor na despesa”, visível conforme o acesso à despesa. Quando a despesa tem CNPJ do fornecedor e o boleto tem outro CNPJ, a lista, o detalhe e a confirmação avisam da diferença.
+
+Após aplicar filtros, mês e busca, os pagamentos acionáveis que ficaram fora aparecem numa seção da mesma tela, com acesso ao detalhe. Isso inclui autorização ou envio pendente, casos em atenção, recusas e aprovação pendente no Inter. Se a consulta atingir o limite, a tela informa que a lista pode estar incompleta.
+
+O PDF só fica disponível quando o servidor encontra um único código compatível nos bytes do arquivo confirmado, seja da Caixa ou da despesa. O hash protege os bytes arquivados quando registrado. Na despesa parcelada, o vínculo à parcela vem dos dados da solicitação e da despesa, inclusive após nova substituição. Arquivo sem comprovação, sem acesso ou temporariamente indisponível recebe explicação no detalhe. [Regra de seleção da Caixa](financial-inbox.md).
+
 ## Prévia bancária de substituição — somente leitura
 
 `GET /api/financial/payment-requests/[id]/replacement-preflight?scheduledFor=AAAA-MM-DD` consulta o Inter pelo identificador bancário **exato** de um `expense_boleto/barcode`. Exige usuário ativo, permissões `financial.view` e `paymentRequests.view/refresh`, workspace correspondente e uma única data civil válida dentro da guarda existente da substituição. Origem incompatível, ausência de ID bancário e estado local inelegível bloqueiam antes da consulta. Não grava journal, observação, ordem, evento ou débito; não cancela, autoriza ou envia pagamento.
