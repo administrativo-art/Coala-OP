@@ -11,7 +11,7 @@ import { verifiedAmountDocument, verifyPepperDocumentComposition, verifyPepperLe
 import type { FinancialInboxMessage } from "./types";
 import { analyzePepperDocument, pepperHistoryStamp } from "./pepper-document-analysis.server";
 import { hasPepperDocumentFpp, samePepperDocumentBreakdown } from "./pepper-document-components";
-import { pepperRuleVersionRef } from "./pepper-recurring-evidence.server";
+import { matchesPepperApproval, pepperApprovalEventRef, pepperRuleVersionRef } from "./pepper-recurring-evidence.server";
 
 const conflict = (code: string, safeMessage: string) => new AppError({ code, kind: "CONFLICT", safeMessage });
 
@@ -70,7 +70,10 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
     throw conflict("PEPPER_APPROVAL_DOCUMENT_ANALYSIS", "O Astra não confirmou todas as rubricas do demonstrativo. Revise o PDF e a regra antes de continuar.");
   }
   const review = await financialDbAdmin.runTransaction(async transaction => {
-    const [current, settings, review] = await transaction.getAll(sourceRef, settingsRef, settingsRef.collection("pepperReviews").doc(messageId));
+    const proofRef = pepperApprovalEventRef(settingsRef, fingerprint);
+    const [current, settings, review, existingProof] = await transaction.getAll(
+      sourceRef, settingsRef, settingsRef.collection("pepperReviews").doc(messageId), proofRef,
+    );
     const approvalDate = financialDateKey(new Date());
     if (!approvalDate || approvalDate < rule.validFrom || approvalDate > rule.validUntil
       || current.get("workspaceId") !== workspaceId || current.get("updatedAt") !== message.updatedAt
@@ -111,9 +114,12 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
     const active = rules.filter(item => item.id !== existing?.id && !expired.includes(item));
     const next = pepperRulesSchema.safeParse([...active, rule]);
     if (!next.success) throw conflict("PEPPER_APPROVAL_RULE_CONFLICT", "A configuração não comporta outra regra individual.");
+    if (existingProof.exists && !matchesPepperApproval(existingProof, rule, workspaceId, fingerprint)) {
+      throw conflict("PEPPER_APPROVAL_EVIDENCE_CONFLICT", "A evidência registrada não corresponde a esta versão da regra.");
+    }
     transaction.set(settingsRef, { workspaceId, pepperPreparationRules: next.data }, { merge: true });
     transaction.set(pepperRuleVersionRef(workspaceId, fingerprint), { workspaceId, rule });
-    transaction.create(settingsRef.collection("events").doc(), {
+    if (!existingProof.exists) transaction.create(proofRef, {
       type: "PEPPER_INBOX_AMOUNT_RULE_APPROVED", actorId, workspaceId, messageId, at: new Date().toISOString(),
       provisionId: expected.provisionId, documentSha256: expected.documentSha256, ruleFingerprint: fingerprint,
       previousRuleFingerprint: existing ? pepperRuleFingerprint(existing) : null,

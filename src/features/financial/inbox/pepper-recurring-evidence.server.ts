@@ -19,23 +19,37 @@ export function pepperRuleVersionRef(workspaceId: string, fingerprint: string) {
     .collection("versions").doc(fingerprint);
 }
 
+export function pepperApprovalEventRef(settingsRef: FirebaseFirestore.DocumentReference, fingerprint: string) {
+  return settingsRef.collection("events").doc(`pepper-approval_${fingerprint}`);
+}
+
+export function matchesPepperApproval(proof: FirebaseFirestore.DocumentSnapshot, rule: PepperRule,
+  workspaceId: string, fingerprint: string) {
+  return proof.get("type") === "PEPPER_INBOX_AMOUNT_RULE_APPROVED" && proof.get("workspaceId") === workspaceId
+    && proof.get("actorId") === rule.approvedBy && proof.get("ruleFingerprint") === fingerprint
+    && proof.get("messageId") === rule.inboxApproval?.messageId && proof.get("provisionId") === rule.inboxApproval?.provisionId
+    && proof.get("documentSha256") === rule.inboxApproval?.documentSha256;
+}
+
 export async function readPepperApprovalVersion(transaction: FirebaseFirestore.Transaction,
-  settingsRef: FirebaseFirestore.DocumentReference, review: Review, activeRules: readonly PepperRule[]) {
+  settingsRef: FirebaseFirestore.DocumentReference, review: Review, activeRules: unknown) {
   if (review.workspaceId !== settingsRef.id || !review.amount
     || !/^[a-f0-9]{64}$/.test(review.ruleFingerprint)) return null;
-  const events = await transaction.get(settingsRef.collection("events")
+  const [version, canonical] = await transaction.getAll(
+    pepperRuleVersionRef(review.workspaceId, review.ruleFingerprint), pepperApprovalEventRef(settingsRef, review.ruleFingerprint),
+  );
+  const legacy = canonical.exists ? null : await transaction.get(settingsRef.collection("events")
     .where("ruleFingerprint", "==", review.ruleFingerprint).limit(2));
-  const proof = events.docs[0];
-  if (events.size !== 1 || !proof || proof.get("type") !== "PEPPER_INBOX_AMOUNT_RULE_APPROVED"
-    || proof.get("workspaceId") !== review.workspaceId || proof.get("messageId") !== review.id
-    || proof.get("provisionId") !== review.amount.current.id || proof.get("documentSha256") !== review.documentSha256) return null;
+  const proof = canonical.exists ? canonical : legacy?.size === 1 ? legacy.docs[0] : null;
+  if (!proof) return null;
 
-  const version = await transaction.get(pepperRuleVersionRef(review.workspaceId, review.ruleFingerprint));
   const archived = version.exists ? pepperRulesSchema.safeParse([version.get("rule")]) : null;
   if (version.exists && (version.get("workspaceId") !== review.workspaceId || !archived?.success)) return null;
-  const rule = archived?.data?.[0] ?? activeRules.find(item => pepperRuleFingerprint(item) === review.ruleFingerprint);
+  const rule = archived?.data?.[0] ?? pepperRulesSchema.safeParse(activeRules).data?.find(
+    item => pepperRuleFingerprint(item) === review.ruleFingerprint,
+  );
   if (!rule || pepperRuleFingerprint(rule) !== review.ruleFingerprint || rule.id !== review.ruleId
-    || rule.approvedBy !== proof.get("actorId") || rule.unitId !== review.unitId
+    || !matchesPepperApproval(proof, rule, review.workspaceId, review.ruleFingerprint) || rule.unitId !== review.unitId
     || rule.inboxApproval?.messageId !== review.id || rule.inboxApproval.provisionId !== review.amount.current.id
     || rule.inboxApproval.documentSha256 !== review.documentSha256) return null;
   return { rule, source: archived ? "approval_event" as const : "current_configuration" as const };
@@ -86,14 +100,14 @@ export async function readPepperRecurringEvidence(actor: EvidenceActor,
       || doc.get("pendingField") !== "amount")) return unavailable;
     const previous = { ...previousDoc.data(), id: previousId } as Review;
     const current = { ...currentDoc.data(), id: currentId } as Review;
-    const activeRules = pepperRulesSchema.safeParse(settings.get("pepperPreparationRules") ?? []);
-    if (!activeRules.success || !previous.amount || !current.amount
+    const activeRules: unknown = settings.get("pepperPreparationRules") ?? [];
+    if (!previous.amount || !current.amount
       || previous.competence !== previous.amount.current.competence || current.competence !== current.amount.current.competence
       || previous.competence >= current.competence) return unavailable;
 
     const [oldVersion, newVersion] = await Promise.all([
-      readPepperApprovalVersion(transaction, settingsRef, previous, activeRules.data),
-      readPepperApprovalVersion(transaction, settingsRef, current, activeRules.data),
+      readPepperApprovalVersion(transaction, settingsRef, previous, activeRules),
+      readPepperApprovalVersion(transaction, settingsRef, current, activeRules),
     ]);
     if (!oldVersion || !newVersion) return unavailable;
     const oldSeries = seriesIdentity(oldVersion.rule);

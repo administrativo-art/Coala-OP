@@ -237,11 +237,15 @@ test('evidências da Pepper exigem administrador, par exato e consulta sem cache
 
   const { financialDbAdmin: db } = await import('../../src/lib/firebase-financial-admin.ts');
   const { pepperRuleFingerprint, pepperRulesSchema } = await import('../../src/features/financial/inbox/pepper-policy.ts');
-  const { pepperRuleVersionRef } = await import('../../src/features/financial/inbox/pepper-recurring-evidence.server.ts');
+  const { pepperApprovalEventRef, pepperRuleVersionRef } = await import('../../src/features/financial/inbox/pepper-recurring-evidence.server.ts');
   const workspaceId = 'coala';
   const settings = db.collection('financialInboxSettings').doc(workspaceId);
+  const baseline = await settings.get();
   const written = [];
-  t.after(() => Promise.all(written.map(ref => ref.delete())));
+  t.after(async () => {
+    await Promise.all(written.map(ref => ref.delete()));
+    await (baseline.exists ? settings.set(baseline.data()) : settings.delete());
+  });
   const expected = { status: 'available' };
   for (const [key, id, competence, variableCents] of [
     ['previous', 'boleto-a', '2026-11', 10000], ['current', 'boleto-b', '2026-12', 12000],
@@ -285,6 +289,16 @@ test('evidências da Pepper exigem administrador, par exato e consulta sem cache
   const available = await call(token);
   assert.equal(available.status, 200);
   assert.deepEqual(await available.json(), expected);
+
+  await settings.set({ pepperPreparationRules: ['regra inválida'] }, { merge: true });
+  assert.deepEqual(await (await call(token)).json(), expected);
+
+  const canonical = pepperApprovalEventRef(settings, expected.previous.ruleFingerprint);
+  written.push(canonical);
+  await canonical.create((await settings.collection('events').doc('aprovar-boleto-a').get()).data());
+  assert.deepEqual(await (await call(token)).json(), expected);
+  await canonical.update({ actorId: viewerUid });
+  assert.deepEqual(await (await call(token)).json(), { status: 'evidence_unavailable' });
 });
 
 test('diagnóstico do extrato exige administrador atual, token e conta vinculada e devolve somente projeção', async t => {

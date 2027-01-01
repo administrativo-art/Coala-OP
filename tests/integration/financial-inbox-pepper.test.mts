@@ -499,6 +499,15 @@ try {
         assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
         assert.equal((await currentObligation.get()).exists, false);
         assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
+        const [approvedRule] = pepperRulesSchema.parse((await settings.get()).get("pepperPreparationRules"));
+        const fingerprint = pepperRuleFingerprint(approvedRule);
+        const approval = settings.collection("events").doc(`pepper-approval_${fingerprint}`);
+        const firstProof = await approval.get();
+        assert.ok(firstProof.exists);
+        await settings.update({ pepperPreparationRules: [] });
+        assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
+        assert.equal((await approval.get()).get("at"), firstProof.get("at"));
+        assert.equal((await settings.collection("events").where("ruleFingerprint", "==", fingerprint).get()).size, 1);
       } else {
         await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), /leitura das vias/);
         const [oldRule] = pepperRulesSchema.parse([{ ...approvalInput, id: `charge-${toReview.id}`,
