@@ -15,6 +15,7 @@ import { isInterConfigured } from "@/lib/integrations/inter/config.server";
 import { canAccessUnit } from "@/lib/unit-access";
 import { canAccessFinancialExpense, isFinancialResourceId } from "../lib/expense-action-scope.server";
 import { barcodeBankPreflight } from "./barcode-bank-preflight";
+import { readSingleBankSlipBarcodeFromPdf } from "./boleto-pdf-barcode";
 import { expenseBoletoAttachmentId } from "./expense-boleto";
 import type { BankPaymentRequest } from "./types";
 
@@ -114,7 +115,12 @@ export async function readMobileBoletoDocument(file: MobileBoletoFile) {
     }).catch(() => null);
     if (!extracted?.complete) return null;
     const lines = paymentBarcodeLinesFromText(extracted.text);
-    if (lines.length !== 1 || lines[0] !== file.expectedLine) return null;
+    if (lines.length > 0) {
+      if (lines.length !== 1 || lines[0] !== file.expectedLine) return null;
+    } else {
+      const visualCode = await readSingleBankSlipBarcodeFromPdf(contents).catch(() => null);
+      if (!visualCode || visualCode !== file.expectedLine) return null;
+    }
   }
   return contents;
 }

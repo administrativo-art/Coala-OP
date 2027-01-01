@@ -8,6 +8,8 @@ Após aplicar filtros, mês e busca, os pagamentos acionáveis que ficaram fora 
 
 O PDF só fica disponível quando o servidor encontra um único código compatível nos bytes do arquivo confirmado, seja da Caixa ou da despesa. O hash protege os bytes arquivados quando registrado. Na despesa parcelada, o vínculo à parcela vem dos dados da solicitação e da despesa, inclusive após nova substituição. Arquivo sem comprovação, sem acesso ou temporariamente indisponível recebe explicação no detalhe. [Regra de seleção da Caixa](financial-inbox.md).
 
+Quando a extração completa do texto não encontra a linha digitável, o servidor tenta ler localmente o código gráfico. O arquivo só abre se houver um código único, com dígito verificador válido e igual ao da solicitação. Leitura inconclusiva, divergente ou ambígua mantém o PDF indisponível.
+
 ## Prévia bancária de substituição — somente leitura
 
 `GET /api/financial/payment-requests/[id]/replacement-preflight?scheduledFor=AAAA-MM-DD` consulta o Inter pelo identificador bancário **exato** de um `expense_boleto/barcode`. Exige usuário ativo, permissões `financial.view` e `paymentRequests.view/refresh`, workspace correspondente e uma única data civil válida dentro da guarda existente da substituição. Origem incompatível, ausência de ID bancário e estado local inelegível bloqueiam antes da consulta. Não grava journal, observação, ordem, evento ou débito; não cancela, autoriza ou envia pagamento.

@@ -55,6 +55,7 @@ const nextConfig = {
     webpackBuildWorker: useWebpackBuildWorker,
   },
   outputFileTracingIncludes: {
+    '/api/mobile/payments/**': [...pdfAnalysisRuntimeAssets, './node_modules/zxing-wasm/dist/reader/zxing_reader.wasm'],
     '/api/financial/inbox/*/analyze': pdfAnalysisRuntimeAssets,
     '/api/financial/inbox/mobile-upload': pdfAnalysisRuntimeAssets,
     '/api/jobs/inter/reconcile': pdfAnalysisRuntimeAssets,
@@ -123,6 +124,7 @@ const nextConfig = {
     // PDF rasterization loads a platform-specific native binary through Node.
     // Webpack cannot parse the .node bindings as JavaScript modules.
     '@napi-rs/canvas',
+    'zxing-wasm',
     // Server-side PDF routes use this isolated package alias so the renderer
     // resolves the application's React 18 runtime instead of Next's vendored
     // React reconciler. The browser renderer remains transpiled normally.
