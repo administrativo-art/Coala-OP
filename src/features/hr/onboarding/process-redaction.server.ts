@@ -1,4 +1,5 @@
 import { resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
+import { accountantGenerationBlockers } from '@/features/hr/accountant/workflow';
 import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
 import { DOCUMENT_ANALYSIS_UNAVAILABLE } from '@/lib/hr/employee-document-options';
 import type { assertFormalizationAccess } from '@/features/hr/lib/server-access';
@@ -26,6 +27,8 @@ export function redactOnboardingProcess(
   delete result.documentDiscardRevision;
   const allowed = (action: Parameters<typeof hasFormalizationPermission>[1]) =>
     hasFormalizationPermission(access.permissions, action, access.isDefaultAdmin);
+  const canGenerateAccountantForm = result.employmentRelationshipType !== 'pj' && allowed('accountant.manage');
+  if (canGenerateAccountantForm) result.accountantGenerationBlockers = accountantGenerationBlockers(result);
   const accountantWorkflow = result.accountantWorkflow && typeof result.accountantWorkflow === 'object' && !Array.isArray(result.accountantWorkflow)
     ? result.accountantWorkflow as Record<string, unknown>
     : null;
@@ -81,7 +84,7 @@ export function redactOnboardingProcess(
   }
   if (!allowed('sensitiveData.view')) {
     result.sensitiveHidden = true;
-    if (allowed('accountant.view')) {
+    if (canGenerateAccountantForm) {
       result.accountantEmployeeCpfReady = Boolean(resolveAccountantFormText(result).employeeCpf);
     }
     // Justificativa livre pode citar o próprio dado.

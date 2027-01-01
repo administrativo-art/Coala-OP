@@ -39,7 +39,7 @@ type Props = {
   saveFieldsError: string | null;
   onSaveFields: () => void;
   flags: {
-    prerequisitesReady: boolean;
+    generationBlockers?: string[];
     missingGenerationFields: string[];
     formValidated: boolean;
     requiresRegeneration: boolean;
@@ -312,7 +312,7 @@ export function AccountantStage(props: Props) {
   };
 
   const generateButton = (className: string) => (
-    <button type="button" className={className} disabled={!!busy || !flags.prerequisitesReady || flags.missingGenerationFields.length > 0} onClick={props.onGenerate}>
+    <button type="button" className={className} disabled={!!busy || flags.generationBlockers?.length !== 0 || flags.missingGenerationFields.length > 0} onClick={props.onGenerate}>
       {busy === "generate_form" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}{workflow?.latestFormId ? "Gerar nova versão" : "Gerar formulário"}
     </button>
   );
@@ -333,7 +333,8 @@ export function AccountantStage(props: Props) {
       {flags.sentOutdated ? <p className={NOTE.bad}>O contador já recebeu a versão anterior. Valide a nova e envie de novo.</p> : null}
       {flags.requiresRegeneration ? <p className={NOTE.warn}>Os dados mudaram depois da última versão. Gere uma nova versão e valide.</p> : null}
       {flags.missingGenerationFields.length ? <p role="status" className={NOTE.warn}>Confira os campos obrigatórios em Ver dados: {flags.missingGenerationFields.join(", ")}.</p> : null}
-      {!flags.prerequisitesReady ? <p className={NOTE.warn}>Confira a aprovação do ASO e dos documentos obrigatórios.</p> : null}
+      {flags.generationBlockers?.length ? <p role="status" className={NOTE.warn}>Confira as pendências antes de gerar: {flags.generationBlockers.join("; ")}.</p> : null}
+      {canManage && !flags.generationBlockers ? <p role="status" className={NOTE.warn}>Atualize os dados da integração para conferir se o formulário pode ser gerado.</p> : null}
       {!flags.salaryReady ? <p className={NOTE.warn}>Falta a remuneração mensal. Ela é preenchida por quem tem acesso a dados sensíveis.</p> : null}
     </>
   );

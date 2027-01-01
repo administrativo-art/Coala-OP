@@ -50,6 +50,30 @@ test('mantém o arquivo quando o perfil possui visualização documental', () =>
   assert.equal((result.documents as Array<Record<string, unknown>>)[0].fileUrl, 'https://storage/document');
 });
 
+test('P5: só quem pode gerar recebe as pendências e a confirmação de CPF oculto', () => {
+  const process = {
+    currentStage: 'document_review', publicFormSubmittedAt: '2027-01-01',
+    publicFormAnswers: { cpf: '12345678909' },
+    documents: [{ id: 'identity', required: true, status: 'approved' }],
+    asoWorkflow: { asoDocument: { status: 'approved' } },
+  };
+  const viewer = redactOnboardingProcess(process, accessWith(p => { p.hr.formalization.accountant.view = true; }));
+  assert.equal(viewer.accountantEmployeeCpfReady, undefined);
+  assert.equal(viewer.accountantGenerationBlockers, undefined);
+  const manager = redactOnboardingProcess(process, accessWith(p => { p.hr.formalization.accountant.manage = true; }));
+  assert.equal(manager.accountantEmployeeCpfReady, true);
+  assert.deepEqual(manager.accountantGenerationBlockers, [
+    'arquivo auditável dos documentos aprovados', 'número e série da Carteira de Trabalho',
+  ]);
+  assert.doesNotMatch(JSON.stringify(manager), /12345678909/);
+  const managerWithSensitiveAccess = redactOnboardingProcess(process, accessWith(p => {
+    p.hr.formalization.accountant.manage = true;
+    p.hr.formalization.sensitiveData.view = true;
+  }));
+  assert.equal(managerWithSensitiveAccess.accountantEmployeeCpfReady, undefined);
+  assert.deepEqual(managerWithSensitiveAccess.accountantGenerationBlockers, manager.accountantGenerationBlockers);
+});
+
 test('remove detalhes e percentuais de falhas antigas mesmo para quem pode revisar documentos', () => {
   const result = redactOnboardingProcess({
     documents: [{

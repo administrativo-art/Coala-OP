@@ -7,6 +7,8 @@ import {
 } from '@/features/hr/onboarding/document-applicability';
 import type { OnboardingDocument } from '@/types';
 import { isAutomaticAccountantDocument } from '@/features/hr/accountant/document-selection';
+import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
+import { onboardingFieldCorrectionsPending } from '@/lib/hr/onboarding-field-corrections';
 
 function availableCandidateDocuments(
   documents: OnboardingDocument[],
@@ -103,6 +105,17 @@ export function missingAccountantPrerequisites(input: {
   if (input.ctpsMissing) missing.push('número e série da Carteira de Trabalho');
   if (input.fieldCorrectionsPending) missing.push('conferência dos campos corrigidos');
   return missing;
+}
+
+export function accountantGenerationBlockers(process: Record<string, unknown>) {
+  const asoWorkflow = process.asoWorkflow as { asoDocument?: { status?: unknown } } | null | undefined;
+  return missingAccountantPrerequisites({
+    documents: Array.isArray(process.documents) ? process.documents as OnboardingDocument[] : [],
+    asoApproved: asoWorkflow?.asoDocument?.status === 'approved',
+    publicFormAnswers: process.publicFormAnswers,
+    ctpsMissing: onboardingCtpsBlocksAdvance(process),
+    fieldCorrectionsPending: onboardingFieldCorrectionsPending(process),
+  });
 }
 
 export function accountantAttachmentName(index: number, label: string, extension = 'pdf') {

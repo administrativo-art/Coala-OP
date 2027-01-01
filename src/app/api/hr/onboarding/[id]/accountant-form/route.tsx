@@ -1,7 +1,5 @@
 import { AppError } from '@/lib/observability';
 import { secureRoute } from '@/lib/security/secure-route.server';
-import { onboardingFieldCorrectionsPending } from "@/lib/hr/onboarding-field-corrections";
-import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
 import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
 import { createHash, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -15,7 +13,7 @@ import {
   FAMILY_SALARY_QUOTA_2026,
 } from '@/features/hr/accountant/dependent-analysis';
 import { releaseCopiedAnswers } from '@/features/hr/accountant/person-data';
-import { missingAccountantPrerequisites } from '@/features/hr/accountant/workflow';
+import { accountantGenerationBlockers } from '@/features/hr/accountant/workflow';
 import {
   resolveConfiguredMonthlySalary,
   salaryBaseFunctionId,
@@ -43,8 +41,7 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   const processRef = snapshot.ref;
   const onboarding = snapshot.data() ?? {};
   const documents = Array.isArray(onboarding.documents) ? onboarding.documents as OnboardingDocument[] : [];
-  const aso = record(record(onboarding.asoWorkflow).asoDocument);
-  const missing = missingAccountantPrerequisites({ documents, asoApproved: text(aso.status) === 'approved', publicFormAnswers: onboarding.publicFormAnswers, ctpsMissing: onboardingCtpsBlocksAdvance(onboarding), fieldCorrectionsPending: onboardingFieldCorrectionsPending(onboarding) });
+  const missing = accountantGenerationBlockers(onboarding);
   if (missing.length) return NextResponse.json({ error: `A etapa do contador ainda não pode começar. Falta: ${missing.join('; ')}.` }, { status: 409 });
 
   const [roleSnapshot, functionSnapshot] = await Promise.all([

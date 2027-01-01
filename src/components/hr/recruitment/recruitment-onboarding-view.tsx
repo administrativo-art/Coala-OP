@@ -2451,7 +2451,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
       salaryReady: accountantSalaryReady || (canViewSensitiveData && accountantSalaryDraftValid),
       hiddenCpfReady: accountantHiddenCpfReady,
     });
-    if (shouldRegenerateForm && accountantPrerequisitesReady && !missingFields.length) {
+    if (shouldRegenerateForm && accountantGenerationBlockers?.length === 0 && !missingFields.length) {
       await generateAccountantForm(selectedProcess, { openPreview: false });
     }
   }
@@ -3321,7 +3321,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
       onReset: () => setAccountantSalaryDraft(accountantSavedSalary),
     }] : []),
   ];
-  const accountantPrerequisitesReady = accountantDocumentsReady && accountantAsoReady;
+  const accountantGenerationBlockers = selectedProcess.accountantGenerationBlockers;
   const accountantFormRequiresRegeneration = selectedProcess.accountantWorkflow?.latestFormRequiresRegeneration === true;
   const accountantFormValidated = Boolean(
     accountantSalaryReady
@@ -4173,7 +4173,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                 saveFieldsError={accountantSaveFieldsError}
                 onSaveFields={() => void saveAccountantFormFields()}
                 flags={{
-                  prerequisitesReady: accountantPrerequisitesReady,
+                  generationBlockers: accountantGenerationBlockers,
                   missingGenerationFields: accountantMissingGenerationFields,
                   formValidated: accountantFormValidated,
                   requiresRegeneration: accountantFormRequiresRegeneration,
