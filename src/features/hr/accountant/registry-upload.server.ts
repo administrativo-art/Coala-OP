@@ -6,6 +6,7 @@ import { getStorage } from "firebase-admin/storage";
 import { adminApp } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
+import { saveAccountantFileCorrection } from "@/features/hr/accountant/correction-guard.server";
 import {
   ACCOUNTANT_REGISTRY_MAX_FILE_SIZE,
   validateAccountantRegistryPdf,
@@ -88,6 +89,10 @@ export async function storeAccountantRegistryUpload(params: {
   ip?: string | null;
   userAgent?: string | null;
   approveImmediately?: boolean;
+  correction: {
+    snapshot: FirebaseFirestore.DocumentSnapshot;
+    save: (transaction: FirebaseFirestore.Transaction, document: AccountantRegistryDocument) => void | Promise<void>;
+  };
 }) {
   const versionId = randomUUID();
   const storagePath = `hr/onboarding/${params.processId}/accountant/registry/${versionId}.pdf`;
@@ -108,36 +113,34 @@ export async function storeAccountantRegistryUpload(params: {
     rejectionReason: null,
   };
 
-  await getStorage(adminApp)
-    .bucket(firebaseClientConfig.storageBucket)
-    .file(storagePath)
-    .save(params.upload.buffer, {
-      resumable: false,
+  const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath);
+  const versionRef = hrDbAdmin.collection("onboardingProcesses").doc(params.processId)
+    .collection("accountantRegistryVersions").doc(versionId);
+  const version = {
+    ...registryDocument,
+    uploader: params.uploader,
+    actorId: params.actorId ?? null,
+    actorEmail: params.actorEmail ?? null,
+    ip: params.ip ?? null,
+    userAgent: params.userAgent ?? null,
+  };
+  await saveAccountantFileCorrection(params.correction.snapshot, file, "accountant_registry", () => file.save(params.upload.buffer, {
+    resumable: false,
+    timeout: 60_000,
+    metadata: {
+      contentType: params.upload.mimeType,
+      cacheControl: "private, max-age=0, no-store",
       metadata: {
-        contentType: params.upload.mimeType,
-        cacheControl: "private, max-age=0, no-store",
-        metadata: {
-          onboardingId: params.processId,
-          versionId,
-          hashSha256: params.upload.hashSha256,
-          uploader: params.uploader,
-        },
+        onboardingId: params.processId,
+        versionId,
+        hashSha256: params.upload.hashSha256,
+        uploader: params.uploader,
       },
-    });
-
-  await hrDbAdmin
-    .collection("onboardingProcesses")
-    .doc(params.processId)
-    .collection("accountantRegistryVersions")
-    .doc(versionId)
-    .set({
-      ...registryDocument,
-      uploader: params.uploader,
-      actorId: params.actorId ?? null,
-      actorEmail: params.actorEmail ?? null,
-      ip: params.ip ?? null,
-      userAgent: params.userAgent ?? null,
-    });
+    },
+  }), async (tx) => {
+    tx.set(versionRef, version);
+    await params.correction.save(tx, registryDocument);
+  });
 
   return registryDocument;
 }

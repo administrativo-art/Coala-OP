@@ -13,9 +13,10 @@ import { getStorage } from 'firebase-admin/storage';
 
 import { AccountantPackageFileError, buildAccountantPackagePdf } from '@/features/hr/accountant/package-pdf.server';
 import { accountantPackageSources } from '@/features/hr/accountant/package-sources';
+import { assertAccountantProcessOpen, assertAccountantSensitiveAccess, saveAccountantCorrection, saveAccountantSendResult } from '@/features/hr/accountant/correction-guard.server';
 import { parseReviewedFormData, REVIEWED_FORM_FIELDS } from '@/features/hr/accountant/reviewed-form-data';
 import { isPersonFormField, planAccountantPersonCorrection } from '@/features/hr/accountant/person-data';
-import { accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
+import { accountantSendHasTime, accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
 import { accountantAdmissionEmailContent, renderAccountantAdmissionEmail } from '@/features/hr/accountant/emails';
 import {
   prepareAccountantRegistryUpload,
@@ -29,7 +30,7 @@ import { sendEmail, EMAIL_SENDERS } from '@/lib/email/resend';
 import { adminApp } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
-import { hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
+import { canViewOnboardingCpf, hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
 import { AppError } from '@/lib/observability';
 import { invalidateAccountantFormVersion } from '@/features/hr/accountant/form-version';
 import { applyOnboardingSignatureMode, normalizeOnboardingStages } from '@/lib/recruitment-onboarding';
@@ -122,6 +123,7 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
   if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
   const process = snapshot.data() ?? {}; const workflow = record(process.accountantWorkflow);
   const asset = request.nextUrl.searchParams.get('asset');
+  if (asset === 'form' || asset === 'package' || asset === 'registry') assertAccountantSensitiveAccess(access);
   if (asset === 'form') {
     const form = await latestForm(id, workflow);
     if (!form) return NextResponse.json({ error: 'Formulário do contador não encontrado.' }, { status: 404 });
@@ -180,6 +182,7 @@ export const POST = secureRoute({ contract: actionContract, enforcer: actionEnfo
   }
 
   const process = snapshot.data() ?? {};
+  assertAccountantProcessOpen(process.status);
   const workflow = record(process.accountantWorkflow);
   const currentRegistry = record(workflow.registryDocument);
   const preflight = accountantRhRegistryUploadPreflight(process);
@@ -224,7 +227,7 @@ export const POST = secureRoute({ contract: actionContract, enforcer: actionEnfo
   }
 
   const now = new Date().toISOString();
-  const registryDocument = await storeAccountantRegistryUpload({
+  await storeAccountantRegistryUpload({
     processId: id,
     candidateName: text(process.candidateName, 180),
     upload: validation.upload,
@@ -233,30 +236,27 @@ export const POST = secureRoute({ contract: actionContract, enforcer: actionEnfo
     actorId: access.decoded.uid,
     actorEmail: access.decoded.email ?? null,
     approveImmediately: true,
-  });
-
-  await Promise.all([
-    processRef.set({
-      stages: completion.stages,
-      currentStage: completion.next.id,
-      currentStageStartedAt: now,
-      status: nextStatus(completion.next.id),
-      accountantWorkflow: {
-        ...workflow,
-        status: 'completed',
-        registryDocument,
-        updatedAt: now,
+    correction: {
+      snapshot,
+      save: async (tx, registryDocument) => {
+        tx.set(processRef, {
+          stages: completion.stages,
+          currentStage: completion.next.id,
+          currentStageStartedAt: now,
+          status: nextStatus(completion.next.id),
+          accountantWorkflow: { ...workflow, status: 'completed', registryDocument, updatedAt: now },
+          updatedAt: now,
+        }, { merge: true });
+        await addEvent(id, 'ACCOUNTANT_REGISTRY_UPLOADED_BY_HR', access, {
+          versionId: registryDocument.versionId,
+          hashSha256: registryDocument.hashSha256,
+          size: registryDocument.size,
+          approvedImmediately: true,
+          nextStage: completion.next.id,
+        }, tx);
       },
-      updatedAt: now,
-    }, { merge: true }),
-    addEvent(id, 'ACCOUNTANT_REGISTRY_UPLOADED_BY_HR', access, {
-      versionId: registryDocument.versionId,
-      hashSha256: registryDocument.hashSha256,
-      size: registryDocument.size,
-      approvedImmediately: true,
-      nextStage: completion.next.id,
-    }),
-  ]);
+    },
+  });
 
   return NextResponse.json({ ok: true, completed: true, nextStage: completion.next.id });
 });
@@ -266,6 +266,7 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
   const processRef = hrDbAdmin.collection('onboardingProcesses').doc(id);
   if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
   const process = snapshot.data() ?? {}; const workflow = record(process.accountantWorkflow);
+  assertAccountantProcessOpen(process.status);
   const body = await request.json().catch(() => ({})); const action = text(body.action, 80); const now = new Date().toISOString();
 
   if (action === 'set_monthly_salary') {
@@ -277,24 +278,24 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
       return NextResponse.json({ error: 'Informe uma remuneração mensal válida.' }, { status: 400 });
     }
     const monthlySalary = Math.round(parsedSalary * 100) / 100;
-    const formData = record(workflow.formData);
-    if (numeric(process.monthlySalary) === monthlySalary && numeric(formData.monthlySalary) === monthlySalary) {
-      return NextResponse.json({ ok: true, unchanged: true, monthlySalary });
-    }
-    const invalidatedWorkflow = invalidateAccountantFormVersion(workflow, 'monthly_salary_changed', now);
-    const updatedWorkflow = {
-      ...invalidatedWorkflow,
-      status: text(workflow.latestFormId) ? 'form_generated' : 'pending',
-      formData: { ...formData, monthlySalary },
-      remunerationUpdatedAt: now,
-      remunerationUpdatedBy: access.decoded.uid,
-      updatedAt: now,
-    };
-    await Promise.all([
-      processRef.set({ monthlySalary, accountantWorkflow: updatedWorkflow, updatedAt: now }, { merge: true }),
-      addEvent(id, 'ACCOUNTANT_REMUNERATION_UPDATED', access),
-    ]);
-    return NextResponse.json({ ok: true, monthlySalary });
+    const unchanged = await saveAccountantCorrection(snapshot, async (tx, current) => {
+      const currentWorkflow = record(current.get('accountantWorkflow'));
+      const formData = record(currentWorkflow.formData);
+      if (numeric(current.get('monthlySalary')) === monthlySalary && numeric(formData.monthlySalary) === monthlySalary) return true;
+
+      const updatedWorkflow = {
+        ...invalidateAccountantFormVersion(currentWorkflow, 'monthly_salary_changed', now),
+        status: text(currentWorkflow.latestFormId) ? 'form_generated' : 'pending',
+        formData: { ...formData, monthlySalary },
+        remunerationUpdatedAt: now,
+        remunerationUpdatedBy: access.decoded.uid,
+        updatedAt: now,
+      };
+      tx.set(processRef, { monthlySalary, accountantWorkflow: updatedWorkflow, updatedAt: now }, { merge: true });
+      await addEvent(id, 'ACCOUNTANT_REMUNERATION_UPDATED', access, {}, tx);
+      return false;
+    });
+    return NextResponse.json({ ok: true, ...(unchanged ? { unchanged: true } : {}), monthlySalary });
   }
 
   if (action === 'set_form_data') {
@@ -305,14 +306,10 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
     if (Object.keys(data).some(isPersonFormField) && !hasFormalizationPermission(access.permissions, 'onboarding.manage', access.isDefaultAdmin)) {
       throw new AppError({ code: 'ACCOUNTANT_PERSON_DATA_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para alterar os dados da pessoa.', httpStatus: 403 });
     }
-    if (data.employeeCpf !== undefined && !hasFormalizationPermission(access.permissions, 'sensitiveData.view', access.isDefaultAdmin)) {
+    if (data.employeeCpf !== undefined && !canViewOnboardingCpf(access.permissions, access.isDefaultAdmin)) {
       throw new AppError({ code: 'ACCOUNTANT_PERSON_DATA_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para consultar ou alterar o CPF.', httpStatus: 403 });
     }
-    const changedFields = await hrDbAdmin.runTransaction(async (tx) => {
-      const current = await tx.get(processRef);
-      if (!current.updateTime || !snapshot.updateTime?.isEqual(current.updateTime)) {
-        throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de salvar.' });
-      }
+    const changedFields = await saveAccountantCorrection(snapshot, async (tx, current) => {
       const currentProcess = current.data() ?? {};
       const currentWorkflow = record(currentProcess.accountantWorkflow);
       const currentFormData = record(currentWorkflow.formData);
@@ -359,11 +356,11 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
     const form = await latestForm(id, workflow);
     if (!form) return NextResponse.json({ error: 'Gere o formulário antes de validá-lo.' }, { status: 409 });
     const validation = { documentId: form.id, validatedAt: now, validatedBy: access.decoded.uid, validatedByEmail: access.decoded.email ?? null };
-    await Promise.all([
-      processRef.set({ accountantWorkflow: { ...workflow, status: 'form_validated', formValidation: validation, updatedAt: now }, updatedAt: now }, { merge: true }),
-      processRef.collection('generatedDocuments').doc(form.id).set({ validationStatus: 'validated', ...validation }, { merge: true }),
-      addEvent(id, 'ACCOUNTANT_FORM_VALIDATED', access, { documentId: form.id }),
-    ]);
+    await saveAccountantCorrection(snapshot, async (tx) => {
+      tx.set(processRef, { accountantWorkflow: { ...workflow, status: 'form_validated', formValidation: validation, updatedAt: now }, updatedAt: now }, { merge: true });
+      tx.set(processRef.collection('generatedDocuments').doc(form.id), { validationStatus: 'validated', ...validation }, { merge: true });
+      await addEvent(id, 'ACCOUNTANT_FORM_VALIDATED', access, { documentId: form.id }, tx);
+    });
     return NextResponse.json({ ok: true });
   }
 
@@ -394,10 +391,10 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
       confirmedBy: access.decoded.uid,
       confirmedByEmail: access.decoded.email ?? null,
     };
-    await Promise.all([
-      processRef.set({ accountantWorkflow: { ...workflow, selectedDocumentIds, documentSelection, updatedAt: now }, updatedAt: now }, { merge: true }),
-      addEvent(id, 'ACCOUNTANT_DOCUMENTS_CONFIRMED', access, { documentId: form.id, selectedDocumentIds }),
-    ]);
+    await saveAccountantCorrection(snapshot, async (tx) => {
+      tx.set(processRef, { accountantWorkflow: { ...workflow, selectedDocumentIds, documentSelection, updatedAt: now }, updatedAt: now }, { merge: true });
+      await addEvent(id, 'ACCOUNTANT_DOCUMENTS_CONFIRMED', access, { documentId: form.id, selectedDocumentIds }, tx);
+    });
     return NextResponse.json({ ok: true });
   }
 
@@ -461,18 +458,22 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
     const communicationId = `accountant_admission_${id}_${form.id}`;
     const communicationRef = hrDbAdmin.collection('emailCommunications').doc(communicationId);
     const attachmentManifest = attachments.map(({ label, filename, contentType, size, hashSha256 }) => ({ label, filename, contentType, size, hashSha256 }));
-    // Reserva o envio: quem devolver um documento ou enviar ao mesmo tempo é recusado.
-    await hrDbAdmin.runTransaction(async (tx) => {
-      const current = await tx.get(processRef);
-      if (!current.updateTime || !snapshot.updateTime?.isEqual(current.updateTime)
-        || accountantSendInProgress(current.get('accountantWorkflow'), Date.now())) {
+    const emailSending = { id: randomUUID(), formId: form.id, at: new Date().toISOString() };
+    await saveAccountantCorrection(snapshot, (tx, current) => {
+      if (accountantSendInProgress(current.get('accountantWorkflow'), Date.now())) {
         throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de enviar.' });
       }
-      tx.set(processRef, { accountantWorkflow: { emailSending: { formId: form.id, at: new Date().toISOString() } } }, { merge: true });
+      tx.set(processRef, { accountantWorkflow: { emailSending } }, { merge: true });
+      tx.set(communicationRef, { onboardingId: id, event: 'accountant_admission_request', category: 'accountant_admission_request', recipient, subject: emailContent.subject, status: 'pending', generatedDocumentId: form.id, selectedDocumentIds, attachmentCount: attachments.length, attachmentManifest, createdAt: now, updatedAt: now }, { merge: true });
     });
+    let result: Awaited<ReturnType<typeof sendEmail>>;
     try {
-      await communicationRef.set({ onboardingId: id, event: 'accountant_admission_request', category: 'accountant_admission_request', recipient, subject: emailContent.subject, status: 'pending', generatedDocumentId: form.id, selectedDocumentIds, attachmentCount: attachments.length, attachmentManifest, createdAt: now, updatedAt: now }, { merge: true });
-      const result = await sendEmail({
+      result = await sendEmail({
+        onRequestStart: () => {
+          if (!accountantSendHasTime(emailSending.at, Date.now())) {
+            throw new AppError({ code: 'ACCOUNTANT_SEND_RESERVATION_EXPIRED', kind: 'CONFLICT', safeMessage: 'A reserva de envio expirou. Atualize a tela antes de tentar de novo.' });
+          }
+        },
         from: EMAIL_SENDERS.formalization, to: recipient, subject: emailContent.subject,
         html: renderAccountantAdmissionEmail({
           candidateName: text(process.candidateName, 240),
@@ -487,20 +488,21 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
         attachments: attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType })),
         tags: [{ name: 'category', value: 'accountant_admission_request' }, { name: 'onboarding_id', value: id.slice(0, 256) }],
       });
-      await Promise.all([
-        communicationRef.set({ status: 'accepted', providerId: result.id, acceptedAt: now, updatedAt: now }, { merge: true }),
-        processRef.set({ accountantTokenHash: uploadToken.hash, accountantTokenExpiresAt: accountantTokenExpiresAt(30), accountantWorkflow: { emailSending: null, selectedDocumentIds, status: 'email_sent', email: { recipient, communicationId, providerId: result.id, status: 'accepted', sentAt: now }, package: { attachmentCount: attachments.length, attachmentLabels: attachments.map((attachment) => attachment.label), selectedDocumentIds, automaticDocumentIds: candidateDocuments.filter((document) => !selectedDocumentIds.includes(document.id)).map((document) => document.id), attachmentManifest, totalBytes: totalSize, sentAt: now }, updatedAt: now }, updatedAt: now }, { merge: true }),
-        addEvent(id, 'ACCOUNTANT_EMAIL_SENT', access, { recipient, providerId: result.id, documentId: form.id, selectedDocumentIds, attachmentCount: attachments.length }),
-      ]);
-      return NextResponse.json({ ok: true });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Falha no envio.';
-      await Promise.all([
-        communicationRef.set({ status: 'failed', lastError: message, updatedAt: now }, { merge: true }),
-        processRef.set({ accountantWorkflow: { emailSending: null } }, { merge: true }),
-      ]);
+      await saveAccountantSendResult(processRef, emailSending.id, (tx) => {
+        tx.set(communicationRef, { status: 'failed', lastError: message, updatedAt: now }, { merge: true });
+        tx.set(processRef, { accountantWorkflow: { emailSending: null } }, { merge: true });
+      });
+      if (error instanceof AppError && error.code === 'ACCOUNTANT_SEND_RESERVATION_EXPIRED') throw error;
       return NextResponse.json({ error: message }, { status: 502 });
     }
+    await saveAccountantSendResult(processRef, emailSending.id, async (tx) => {
+      tx.set(communicationRef, { status: 'accepted', providerId: result.id, acceptedAt: now, updatedAt: now }, { merge: true });
+      tx.set(processRef, { accountantTokenHash: uploadToken.hash, accountantTokenExpiresAt: accountantTokenExpiresAt(30), accountantWorkflow: { emailSending: null, selectedDocumentIds, status: 'email_sent', email: { recipient, communicationId, providerId: result.id, status: 'accepted', sentAt: now }, package: { attachmentCount: attachments.length, attachmentLabels: attachments.map((attachment) => attachment.label), selectedDocumentIds, automaticDocumentIds: candidateDocuments.filter((document) => !selectedDocumentIds.includes(document.id)).map((document) => document.id), attachmentManifest, totalBytes: totalSize, sentAt: now }, updatedAt: now }, updatedAt: now }, { merge: true });
+      await addEvent(id, 'ACCOUNTANT_EMAIL_SENT', access, { recipient, providerId: result.id, documentId: form.id, selectedDocumentIds, attachmentCount: attachments.length }, tx);
+    });
+    return NextResponse.json({ ok: true });
   }
 
   if (action === 'review_registry') {
@@ -518,15 +520,15 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
           safeMessage: 'Não foi possível identificar a próxima etapa da integração.',
         });
       }
-      await Promise.all([
-        processRef.set({ stages: completion.stages, currentStage: completion.next.id, currentStageStartedAt: now, status: nextStatus(completion.next.id), accountantWorkflow: { ...workflow, status: 'completed', registryDocument: reviewedRegistry, updatedAt: now }, updatedAt: now }, { merge: true }),
-        addEvent(id, 'ACCOUNTANT_REGISTRY_APPROVED', access, { versionId: text(registry.versionId), nextStage: completion.next.id }),
-      ]);
+      await saveAccountantCorrection(snapshot, async (tx) => {
+        tx.set(processRef, { stages: completion.stages, currentStage: completion.next.id, currentStageStartedAt: now, status: nextStatus(completion.next.id), accountantWorkflow: { ...workflow, status: 'completed', registryDocument: reviewedRegistry, updatedAt: now }, updatedAt: now }, { merge: true });
+        await addEvent(id, 'ACCOUNTANT_REGISTRY_APPROVED', access, { versionId: text(registry.versionId), nextStage: completion.next.id }, tx);
+      });
     } else {
-      await Promise.all([
-        processRef.set({ accountantWorkflow: { ...workflow, status: 'registry_received', registryDocument: reviewedRegistry, updatedAt: now }, updatedAt: now }, { merge: true }),
-        addEvent(id, 'ACCOUNTANT_REGISTRY_REJECTED', access, { versionId: text(registry.versionId), reason }),
-      ]);
+      await saveAccountantCorrection(snapshot, async (tx) => {
+        tx.set(processRef, { accountantWorkflow: { ...workflow, status: 'registry_received', registryDocument: reviewedRegistry, updatedAt: now }, updatedAt: now }, { merge: true });
+        await addEvent(id, 'ACCOUNTANT_REGISTRY_REJECTED', access, { versionId: text(registry.versionId), reason }, tx);
+      });
     }
     return NextResponse.json({ ok: true });
   }
