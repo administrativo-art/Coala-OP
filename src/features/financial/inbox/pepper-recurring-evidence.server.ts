@@ -23,6 +23,11 @@ export function pepperApprovalEventRef(settingsRef: FirebaseFirestore.DocumentRe
   return settingsRef.collection("events").doc(`pepper-approval_${fingerprint}`);
 }
 
+export function findPepperApprovalEvents(transaction: FirebaseFirestore.Transaction,
+  settingsRef: FirebaseFirestore.DocumentReference, fingerprint: string) {
+  return transaction.get(settingsRef.collection("events").where("ruleFingerprint", "==", fingerprint).limit(2));
+}
+
 export function matchesPepperApproval(proof: FirebaseFirestore.DocumentSnapshot, rule: PepperRule,
   workspaceId: string, fingerprint: string) {
   return proof.get("type") === "PEPPER_INBOX_AMOUNT_RULE_APPROVED" && proof.get("workspaceId") === workspaceId
@@ -38,8 +43,7 @@ export async function readPepperApprovalVersion(transaction: FirebaseFirestore.T
   const [version, canonical] = await transaction.getAll(
     pepperRuleVersionRef(review.workspaceId, review.ruleFingerprint), pepperApprovalEventRef(settingsRef, review.ruleFingerprint),
   );
-  const legacy = canonical.exists ? null : await transaction.get(settingsRef.collection("events")
-    .where("ruleFingerprint", "==", review.ruleFingerprint).limit(2));
+  const legacy = canonical.exists ? null : await findPepperApprovalEvents(transaction, settingsRef, review.ruleFingerprint);
   const proof = canonical.exists ? canonical : legacy?.size === 1 ? legacy.docs[0] : null;
   if (!proof) return null;
 
