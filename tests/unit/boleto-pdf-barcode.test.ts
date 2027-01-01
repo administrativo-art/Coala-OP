@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import test from 'node:test';
 import { PDFDocument } from 'pdf-lib';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
 import { validatedCollectionBarcode } from '../../src/features/financial/payment-requests/inbox-barcode';
 import { normalizedBankSlipLine } from '../../src/features/financial/inbox/parser';
@@ -73,12 +74,14 @@ test('confirma código válido de arrecadação impresso em formato gráfico', a
 async function printedSlip(lines: readonly string[], graphical?: string) {
   const pdf = graphical ? await PDFDocument.load(await boleto([graphical])) : await PDFDocument.create();
   const page = graphical ? pdf.getPage(0) : pdf.addPage([595, 842]);
+  const font = join(process.cwd(), 'node_modules/@fontsource/caladea/files/caladea-latin-400-normal.woff');
+  assert.ok(GlobalFonts.registerFromPath(font, 'Coala OCR fixture'));
   const canvas = createCanvas(1500, 120 * lines.length);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#000';
-  ctx.font = '44px monospace';
+  ctx.font = '52px "Coala OCR fixture"';
   for (const [index, line] of lines.entries()) ctx.fillText(line, 24, index * 120 + 75);
   const raster = await pdf.embedPng(canvas.toBuffer('image/png'));
   page.drawImage(raster, { x: 30, y: 330, width: 535, height: 42.8 * lines.length });
