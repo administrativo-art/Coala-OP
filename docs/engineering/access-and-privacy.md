@@ -185,6 +185,8 @@ A categoria Prestador de serviço possui diretório e sessão próprios, gestão
 
 ## Sessão financeira Google renovável
 
+A [consulta par a par de evidências da Pepper](flows/financial-inbox.md#consulta-das-evidências-da-pepper), implementada localmente em 01/01/2027, exige sessão ativa de administrador titular do workspace e recusa o modo de visualização assistida. Os dois identificadores são enviados em cabeçalhos, e a resposta privada apresenta apenas o resumo da decisão e da sua versão. A cópia interna da regra aprovada permanece em `integrationState`, fora da leitura pelo cliente e pela rota financeira genérica.
+
 A CLI financeira oferece `login --email EMAIL --google` com sessão renovável guardada pelo helper do Chaves. A página usa o SDK oficial para a autenticação pessoal e entrega ao processo local apenas a credencial OIDC temporária do Google. O processo recebe sua própria sessão diretamente do Firebase por `accounts:signInWithIdp`, com `autoCreate:false` e `returnIdpCredential:false`. Exige Google, identidade e e-mail verificados e recusa confirmação pendente ou MFA incompleto. O acesso ao Coala também é conferido antes da gravação. O SDK conserva a gestão da sessão do navegador. [API de autenticação do Firebase](https://firebase.google.com/docs/reference/rest/auth#section-sign-in-with-oauth-credential)
 
 O helper mantém a sessão no Chaves por conta, com bloqueio de arquivo privado para coordenar leitores e escritores. A renovação compara o estado esperado antes de substituir o item e tenta novamente uma única vez se outro login o alterou. A repetição ocorre antes de executar a operação financeira. As demais CLIs reutilizam o login com `--email EMAIL`. Revogação e exigências do provedor continuam demandando confirmação pessoal.

@@ -148,6 +148,12 @@ Previsões legadas sem `workspaceId` podem ser vinculadas a uma cobrança de tel
 
 ## Rotina diária com Pepper Potts
 
+### Consulta das evidências da Pepper
+
+O comando `pepper-recurring-evidence` consulta duas revisões por identificador. Usa `GET /api/financial/data?view=pepper-recurring-evidence`, com os identificadores nos cabeçalhos e resposta privada sem cache. O servidor exige administrador titular do workspace, sem personificação. A saída inclui competência, estado, fingerprint, origem da versão e composição já confirmada.
+
+Cada nova aprovação individual preserva a versão da regra em estado interno, na mesma transação da aprovação. O servidor confere o evento, o autor, o vínculo com a revisão e o fingerprint. Uma aprovação antiga pode usar a configuração corrente somente se ainda corresponder à versão aprovada. A consulta distingue séries diferentes de evidência indisponível. [Comando e estados da consulta](../../planos/plano-agente-diario-caixa.md#evidências-recorrentes-pela-cli)
+
 O job das 08h usa a rota interna [Pepper](../../../src/app/api/jobs/financial-inbox/pepper/route.ts). Examina até 90 cobranças por execução, em ordem de recebimento e com cursor, entre as situações elegíveis dos últimos 30 dias. Chama o modelo em até três casos por execução. O modelo recebe a ação suportada e a presença das validações, sem documento, identificadores de partes ou informações bancárias. A confirmação do rateio pelo app retoma apenas aquele caso.
 
 O aviso de revisão de pagamento é registrado na fila interna do workspace na mesma transação que prepara a ordem. A retentativa usa lotes de dez. O inventário de Privacidade registra o destinatário configurado e as pessoas que designam o destinatário ou respondem ao rateio pelo ID da conta, nos registros de auditoria acessíveis com alçada administrativa financeira.
