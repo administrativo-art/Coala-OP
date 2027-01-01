@@ -511,7 +511,7 @@ function accountantFormTextDraftFrom(
     ...form,
     employerCnpj: CnpjValidator.format(form.employerCnpj),
     employeeCpf: !process.sensitiveHidden && form.employeeCpf ? formatOnboardingCpf(form.employeeCpf) : '',
-    maritalStatus: process.accountantDocumentMaritalStatusReady ? '' : form.maritalStatus,
+    maritalStatus: process.accountantHiddenMaritalStatusReady ? '' : form.maritalStatus,
   };
 }
 
@@ -2451,7 +2451,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
       admissionDate: expectedAdmissionDateDraft,
       salaryReady: accountantSalaryReady || (canViewSensitiveData && accountantSalaryDraftValid),
       hiddenCpfReady: accountantHiddenCpfReady,
-      documentMaritalStatusReady: selectedProcess.accountantDocumentMaritalStatusReady,
+      documentMaritalStatusReady: selectedProcess.accountantHiddenMaritalStatusReady,
     });
     if (shouldRegenerateForm && accountantGenerationBlockers?.length === 0 && !missingFields.length) {
       await generateAccountantForm(selectedProcess, { openPreview: false });
@@ -3269,7 +3269,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     admissionDate: selectedProcess.expectedAdmissionDate,
     salaryReady: accountantSalaryReady,
     hiddenCpfReady: accountantHiddenCpfReady,
-    documentMaritalStatusReady: selectedProcess.accountantDocumentMaritalStatusReady,
+    documentMaritalStatusReady: selectedProcess.accountantHiddenMaritalStatusReady,
   });
   const accountantChangedFormKeys = ACCOUNTANT_FORM_TEXT_FIELDS.filter((key) => accountantFormTextDraft[key].trim() !== accountantSavedFormText[key].trim());
   const accountantFormTextChanged = accountantChangedFormKeys.length > 0;
@@ -3287,7 +3287,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     ...ACCOUNTANT_FORM_TEXT_FIELD_CONFIG.map((field): AccountantStageField => ({
       key: field.key,
       label: field.label,
-      saved: accountantSavedFormText[field.key] || (field.key === 'maritalStatus' && selectedProcess.accountantDocumentMaritalStatusReady ? 'Confirmado em documento aprovado' : ''),
+      saved: accountantSavedFormText[field.key] || (field.key === 'maritalStatus' && selectedProcess.accountantHiddenMaritalStatusReady ? 'Preenchido no formulário' : ''),
       draft: accountantFormTextDraft[field.key],
       input: field.wide ? 'textarea' : field.options ? 'select' : 'text',
       options: field.options,

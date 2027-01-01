@@ -1,4 +1,4 @@
-import { accountantMaritalStatusUsesDocument, resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
+import { resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
 import { accountantGenerationBlockers } from '@/features/hr/accountant/workflow';
 import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
 import { DOCUMENT_ANALYSIS_UNAVAILABLE } from '@/lib/hr/employee-document-options';
@@ -53,9 +53,14 @@ export function redactOnboardingProcess(
     delete result.publicTokenExtendedBy;
   }
   const canViewDocuments = allowed('documents.view');
-  if (!canViewDocuments && accountantMaritalStatusUsesDocument(result, resolveAccountantFormText(result).maritalStatus)) {
+  if (!canViewDocuments) {
+    const effectiveMaritalStatus = canGenerateAccountantForm ? resolveAccountantFormText(result).maritalStatus : '';
+    // A cópia legada não identifica sua origem e pode sobreviver à troca ou retirada do documento.
     if (accountantFormData) delete accountantFormData.maritalStatus;
-    if (canGenerateAccountantForm) result.accountantDocumentMaritalStatusReady = true;
+    const answers = result.publicFormAnswers as { maritalStatus?: unknown } | undefined;
+    if (effectiveMaritalStatus && effectiveMaritalStatus !== answers?.maritalStatus) {
+      result.accountantHiddenMaritalStatusReady = true;
+    }
   }
   if (Array.isArray(result.documents) || !canViewDocuments) {
     const documents = Array.isArray(result.documents) ? result.documents : [];

@@ -1686,7 +1686,7 @@ export type OnboardingProcess = {
   monthlySalary?: number | null;
   monthlySalaryConfigured?: boolean;
   accountantEmployeeCpfReady?: boolean;
-  accountantDocumentMaritalStatusReady?: boolean;
+  accountantHiddenMaritalStatusReady?: boolean;
   accountantGenerationBlockers?: string[];
   shiftDefinitionId?: string | null;
   shiftDefinitionName?: string | null;
