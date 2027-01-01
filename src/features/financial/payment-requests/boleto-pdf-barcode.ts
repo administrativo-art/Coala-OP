@@ -22,7 +22,7 @@ function prepareReader() {
 export async function readSingleBankSlipBarcodeFromPdf(buffer: Buffer) {
   prepareReader();
   const pdfjs = await import(/* webpackIgnore: true */ 'pdfjs-dist/legacy/build/pdf.mjs');
-  const task = pdfjs.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false, maxImageSize: 16_000_000 });
+  const task = pdfjs.getDocument({ data: new Uint8Array(buffer), maxImageSize: 16_000_000 });
   try {
     const document = await task.promise;
     if (!document.numPages || document.numPages > MAX_PAGES) return null;
@@ -36,7 +36,8 @@ export async function readSingleBankSlipBarcodeFromPdf(buffer: Buffer) {
       const context = canvas.getContext('2d');
       await page.render({ canvasContext: context as never, viewport, canvas: canvas as never, background: '#ffffff' }).promise;
       const image = context.getImageData(0, 0, canvas.width, canvas.height);
-      const symbols = await readBarcodes(image, { formats: ['ITF', 'Code128'], maxNumberOfSymbols: MAX_SYMBOLS });
+      const pixels = { data: image.data, width: image.width, height: image.height, colorSpace: 'srgb' as const };
+      const symbols = await readBarcodes(pixels, { formats: ['ITF', 'Code128'], maxNumberOfSymbols: MAX_SYMBOLS });
       if (symbols.length >= MAX_SYMBOLS) return null;
       for (const symbol of symbols) {
         const code = /^\d{44}$/.test(symbol.text) ? normalizedBankSlipLine(symbol.text) : null;
