@@ -54,6 +54,13 @@ export function accountantMaritalStatusUsesDocument(process: object, value: unkn
     && status === approvedAccountantDocumentMaritalStatus(onboarding.documents));
 }
 
+export function accountantMaritalStatusNeedsDocumentReview(process: Record<string, unknown>) {
+  const saved = record(record(process.accountantWorkflow).formData);
+  const storedStatus = informed(saved.maritalStatus);
+  const publicStatus = informed(record(process.publicFormAnswers).maritalStatus);
+  return Boolean(storedStatus && storedStatus !== publicStatus && !accountantMaritalStatusUsesDocument(process, storedStatus));
+}
+
 export function resolveAccountantFormText(process: object | null, sources: { jobFunction?: object; role?: object } = {}): AccountantFormText {
   const onboarding = record(process);
   const saved = record(record(onboarding.accountantWorkflow).formData);

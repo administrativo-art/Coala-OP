@@ -22,6 +22,7 @@ import { applyCoalaLetterheadToPdf } from '@/features/hr/documents/letterhead-pd
 import { accountantMaritalStatusUsesDocument, missingAccountantGenerationFields, resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
 import { adminApp } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
+import { hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { applyOnboardingSignatureMode, normalizeOnboardingStages } from '@/lib/recruitment-onboarding';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
@@ -41,7 +42,7 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   const processRef = snapshot.ref;
   const onboarding = snapshot.data() ?? {};
   const documents = Array.isArray(onboarding.documents) ? onboarding.documents as OnboardingDocument[] : [];
-  const missing = accountantGenerationBlockers(onboarding);
+  const missing = accountantGenerationBlockers(onboarding, hasFormalizationPermission(access.permissions, 'documents.view', access.isDefaultAdmin));
   if (missing.length) return NextResponse.json({ error: `A etapa do contador ainda não pode começar. Falta: ${missing.join('; ')}.` }, { status: 409 });
 
   const [roleSnapshot, functionSnapshot] = await Promise.all([

@@ -437,6 +437,22 @@ test('P5: geração recusa CNPJ e escolaridade ausentes mesmo com os demais camp
       assert.equal(regenerated.status, 200);
       assert.equal((await ref.get()).data().accountantWorkflow.formData.maritalStatus, 'Solteiro(a)');
     }
+    const accountantWithoutDocuments = await actor('routes-p5-accountant-without-docs', {
+      permissions: { hr: { formalization: { accountant: { manage: true } } } },
+    });
+    await dbAdmin.collection('users').doc('routes-p5-accountant-without-docs').update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+    for (const documents of [
+      [{ id: 'new-identity', status: 'approved', required: false, extractedFields: { maritalStatus: 'Divorciado(a)' } }],
+      [],
+    ]) {
+      await ref.update({ documents });
+      const protectedForm = await form.POST(request('POST', path, accountantWithoutDocuments), context);
+      assert.equal(protectedForm.status, 409);
+      const reason = await protectedForm.text();
+      assert.match(reason, /conferência do estado civil/);
+      assert.doesNotMatch(reason, /Solteiro|Casado|Divorciado/);
+    }
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 3);
   } finally {
     await hrDbAdmin.recursiveDelete(ref);
   }

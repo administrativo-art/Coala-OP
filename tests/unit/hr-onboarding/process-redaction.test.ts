@@ -91,6 +91,7 @@ test('P5: trocar ou retirar o documento não torna visível uma cópia legada do
     assert.doesNotMatch(JSON.stringify(safe), /Casado|Solteiro/);
     assert.match(JSON.stringify(safe), /Divorciado/);
     assert.equal(safe.accountantHiddenMaritalStatusReady, true);
+    assert.ok((safe.accountantGenerationBlockers as string[]).includes('conferência do estado civil por um perfil com acesso aos documentos'));
   }
 });
 

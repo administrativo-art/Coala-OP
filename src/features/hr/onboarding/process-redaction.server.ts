@@ -28,7 +28,8 @@ export function redactOnboardingProcess(
   const allowed = (action: Parameters<typeof hasFormalizationPermission>[1]) =>
     hasFormalizationPermission(access.permissions, action, access.isDefaultAdmin);
   const canGenerateAccountantForm = result.employmentRelationshipType !== 'pj' && allowed('accountant.manage');
-  if (canGenerateAccountantForm) result.accountantGenerationBlockers = accountantGenerationBlockers(result);
+  const canViewDocuments = allowed('documents.view');
+  if (canGenerateAccountantForm) result.accountantGenerationBlockers = accountantGenerationBlockers(result, canViewDocuments);
   const accountantWorkflow = result.accountantWorkflow && typeof result.accountantWorkflow === 'object' && !Array.isArray(result.accountantWorkflow)
     ? result.accountantWorkflow as Record<string, unknown>
     : null;
@@ -52,7 +53,6 @@ export function redactOnboardingProcess(
     delete result.publicToken;
     delete result.publicTokenExtendedBy;
   }
-  const canViewDocuments = allowed('documents.view');
   if (!canViewDocuments) {
     const effectiveMaritalStatus = canGenerateAccountantForm ? resolveAccountantFormText(result).maritalStatus : '';
     // A cópia legada não identifica sua origem e pode sobreviver à troca ou retirada do documento.
