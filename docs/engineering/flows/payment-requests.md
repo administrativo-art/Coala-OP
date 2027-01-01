@@ -8,7 +8,7 @@ Após aplicar filtros, mês e busca, os pagamentos acionáveis que ficaram fora 
 
 O PDF só fica disponível quando o servidor encontra um único código compatível nos bytes do arquivo confirmado, seja da Caixa ou da despesa. O hash protege os bytes arquivados quando registrado. Na despesa parcelada, o vínculo à parcela vem dos dados da solicitação e da despesa, inclusive após nova substituição. Arquivo sem comprovação, sem acesso ou temporariamente indisponível recebe explicação no detalhe. [Regra de seleção da Caixa](financial-inbox.md).
 
-O servidor compara a linha digitável encontrada no texto com o código gráfico, quando ele é legível. A leitura gráfica também pode comprovar o boleto quando a extração completa do texto não encontra a linha digitável. O arquivo só abre se houver um código único e igual ao da solicitação. Na leitura textual e na gráfica, o servidor confere os dígitos verificadores de boletos bancários e de linhas de arrecadação. Leitura inconclusiva, divergente ou ambígua mantém o PDF indisponível.
+O servidor compara o conteúdo extraído e o código gráfico com a solicitação. Se as barras estiverem legíveis, um código diferente recusa o PDF, mesmo que o texto coincida. Se as barras forem inconclusivas, o OCR roda localmente no arquivo renderizado e só aceita uma linha digitável completa e única, com os dígitos verificadores válidos e igual à solicitação. Leitura incompleta, divergente ou ambígua mantém o PDF indisponível. O OCR deixa o arquivo e a linha digitável no servidor, com o modelo empacotado junto da aplicação.
 
 ## Prévia bancária de substituição — somente leitura
 

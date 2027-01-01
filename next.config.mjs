@@ -55,7 +55,13 @@ const nextConfig = {
     webpackBuildWorker: useWebpackBuildWorker,
   },
   outputFileTracingIncludes: {
-    '/api/mobile/payments/**': [...pdfAnalysisRuntimeAssets, './node_modules/zxing-wasm/dist/reader/zxing_reader.wasm'],
+    '/api/mobile/payments/**': [
+      ...pdfAnalysisRuntimeAssets,
+      './node_modules/zxing-wasm/dist/reader/zxing_reader.wasm',
+      './node_modules/tesseract.js/src/**',
+      './node_modules/tesseract.js-core/tesseract-core*-lstm*',
+      './node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
+    ],
     '/api/financial/inbox/*/analyze': pdfAnalysisRuntimeAssets,
     '/api/financial/inbox/mobile-upload': pdfAnalysisRuntimeAssets,
     '/api/jobs/inter/reconcile': pdfAnalysisRuntimeAssets,
@@ -125,6 +131,7 @@ const nextConfig = {
     // Webpack cannot parse the .node bindings as JavaScript modules.
     '@napi-rs/canvas',
     'zxing-wasm',
+    'tesseract.js',
     // Server-side PDF routes use this isolated package alias so the renderer
     // resolves the application's React 18 runtime instead of Next's vendored
     // React reconciler. The browser renderer remains transpiled normally.
