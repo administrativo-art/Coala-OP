@@ -50,6 +50,53 @@ test('mantém o arquivo quando o perfil possui visualização documental', () =>
   assert.equal((result.documents as Array<Record<string, unknown>>)[0].fileUrl, 'https://storage/document');
 });
 
+test('P5: quem pode editar recebe as pendências e quem pode gerar precisa do acesso a dados sensíveis', () => {
+  const process = {
+    currentStage: 'document_review', publicFormSubmittedAt: '2027-01-01',
+    publicFormAnswers: { cpf: '12345678909' },
+    accountantWorkflow: { formData: { maritalStatus: 'Casado(a)' } },
+    documents: [{ id: 'identity', required: true, status: 'approved', extractedFields: { maritalStatus: 'Casado(a)' } }],
+    asoWorkflow: { asoDocument: { status: 'approved' } },
+  };
+  const viewer = redactOnboardingProcess(process, accessWith(p => { p.hr.formalization.accountant.view = true; }));
+  assert.equal(viewer.accountantEmployeeCpfReady, undefined);
+  assert.equal(viewer.accountantGenerationBlockers, undefined);
+  assert.equal(viewer.accountantHiddenMaritalStatusReady, undefined);
+  const manager = redactOnboardingProcess(process, accessWith(p => { p.hr.formalization.accountant.manage = true; }));
+  assert.equal(manager.accountantEmployeeCpfReady, true);
+  assert.equal(manager.accountantHiddenMaritalStatusReady, true);
+  assert.deepEqual(manager.accountantGenerationBlockers, [
+    'permissão para consultar dados sensíveis do formulário', 'arquivo auditável dos documentos aprovados', 'número e série da Carteira de Trabalho',
+  ]);
+  assert.doesNotMatch(JSON.stringify(manager), /12345678909|Casado/);
+  const managerWithSensitiveAccess = redactOnboardingProcess(process, accessWith(p => {
+    p.hr.formalization.accountant.manage = true;
+    p.hr.formalization.sensitiveData.view = true;
+  }));
+  assert.equal(managerWithSensitiveAccess.accountantEmployeeCpfReady, undefined);
+  assert.deepEqual(managerWithSensitiveAccess.accountantGenerationBlockers, [
+    'arquivo auditável dos documentos aprovados', 'número e série da Carteira de Trabalho',
+  ]);
+});
+
+test('P5: trocar ou retirar o documento não torna visível uma cópia legada do estado civil', () => {
+  const manager = accessWith(p => { p.hr.formalization.accountant.manage = true; });
+  for (const documents of [
+    [{ id: 'novo', status: 'approved', extractedFields: { maritalStatus: 'Solteiro(a)' } }],
+    [],
+  ]) {
+    const safe = redactOnboardingProcess({
+      publicFormAnswers: { maritalStatus: 'Divorciado(a)' },
+      accountantWorkflow: { formData: { maritalStatus: 'Casado(a)' } },
+      documents,
+    }, manager);
+    assert.doesNotMatch(JSON.stringify(safe), /Casado|Solteiro/);
+    assert.match(JSON.stringify(safe), /Divorciado/);
+    assert.equal(safe.accountantHiddenMaritalStatusReady, true);
+    assert.ok((safe.accountantGenerationBlockers as string[]).includes('conferência do estado civil por um perfil com acesso aos documentos'));
+  }
+});
+
 test('remove detalhes e percentuais de falhas antigas mesmo para quem pode revisar documentos', () => {
   const result = redactOnboardingProcess({
     documents: [{

@@ -109,3 +109,5 @@ Em 22/12/2026, o guia e as fichas foram implementados no worktree, as fontes do 
 O pré-voo na raiz em uso parou ao proteger `.codex/agents/scully.toml`, hoje fora do manifesto. A integração e a reconciliação da instalação em uso permanecem pendentes. A candidata da Caixa permanece em avaliação e o guia financeiro vigente preserva a instrução de referência.
 
 O parecer independente `22:12:2026 - Evolução das instruções dos agentes.md` foi salvo em `Desktop/EVAL/Coala One`. A Scully aprovou a implementação local com ressalvas, com nota 8,4/10 e nota humana em branco. Recomendou manter a candidata da Caixa em avaliação até fortalecer a evidência e confirmar a incorporação.
+
+Em 01/01/2027, a mudança local do destino dos pareceres concentrou as regras no perfil da Scully. O [registro da candidata](../engineering/governanca/evolucao-agentes/2027-01-01-destinos-scully.md) acompanha a comparação e a ativação.
