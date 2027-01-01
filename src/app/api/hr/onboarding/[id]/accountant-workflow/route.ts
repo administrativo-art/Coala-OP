@@ -13,7 +13,7 @@ import { getStorage } from 'firebase-admin/storage';
 
 import { AccountantPackageFileError, buildAccountantPackagePdf } from '@/features/hr/accountant/package-pdf.server';
 import { accountantPackageSources } from '@/features/hr/accountant/package-sources';
-import { parseReviewedFormData, REVIEWED_FORM_FIELDS } from '@/features/hr/accountant/reviewed-form-data';
+import { accountantMaritalStatusNeedsDocumentReview, parseReviewedFormData, REVIEWED_FORM_FIELDS } from '@/features/hr/accountant/reviewed-form-data';
 import { isPersonFormField, planAccountantPersonCorrection } from '@/features/hr/accountant/person-data';
 import { accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
 import { accountantAdmissionEmailContent, renderAccountantAdmissionEmail } from '@/features/hr/accountant/emails';
@@ -125,6 +125,10 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
   if (asset === 'form') {
     const form = await latestForm(id, workflow);
     if (!form) return NextResponse.json({ error: 'Formulário do contador não encontrado.' }, { status: 404 });
+    const canViewDocuments = hasFormalizationPermission(access.permissions, 'documents.view', access.isDefaultAdmin);
+    if (workflow.latestFormRequiresRegeneration === true || (!canViewDocuments && accountantMaritalStatusNeedsDocumentReview(process))) {
+      throw new AppError({ code: 'ACCOUNTANT_FORM_NOT_CURRENT', kind: 'CONFLICT', safeMessage: 'Confira os dados da integração e gere o formulário atualizado antes de abrir o PDF.' });
+    }
     return fileResponse(text(form.storagePath, 1500), text(form.fileName, 300) || 'formulario-contador.pdf', 'application/pdf');
   }
   if (asset === 'package') {
