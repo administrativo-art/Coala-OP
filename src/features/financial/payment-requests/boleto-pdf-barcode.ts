@@ -3,7 +3,8 @@ import { createRequire } from 'node:module';
 import { createCanvas } from '@napi-rs/canvas';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 
-import { normalizedBankSlipLine } from '@/features/financial/inbox/parser';
+import { normalizedBankSlipLine, paymentBarcodeLinesFromText } from '@/features/financial/inbox/parser';
+import { extractDeterministicFinancialDocumentText } from '@/features/financial/inbox/document-text';
 
 const MAX_PAGES = 6;
 const MAX_SIDE = 4200;
@@ -19,18 +20,20 @@ function prepareReader() {
 }
 
 /** Reads a printed linear barcode, without OCR or network access. */
-export async function readSingleBankSlipBarcodeFromPdf(buffer: Buffer) {
+type BarcodeRead = { status: 'confirmed'; line: string } | { status: 'absent' | 'blocked' };
+
+export async function readBankSlipGraphicsFromPdf(buffer: Buffer): Promise<BarcodeRead> {
   prepareReader();
   const pdfjs = await import(/* webpackIgnore: true */ 'pdfjs-dist/legacy/build/pdf.mjs');
   const task = pdfjs.getDocument({ data: new Uint8Array(buffer), maxImageSize: 16_000_000 });
   try {
     const document = await task.promise;
-    if (!document.numPages || document.numPages > MAX_PAGES) return null;
+    if (!document.numPages || document.numPages > MAX_PAGES) return { status: 'blocked' };
     const codes = new Set<string>();
     for (let index = 1; index <= document.numPages; index += 1) {
       const page = await document.getPage(index);
       const bounds = page.getViewport({ scale: 1 });
-      if (!Number.isFinite(bounds.width) || !Number.isFinite(bounds.height) || bounds.width < 1 || bounds.height < 1) return null;
+      if (!Number.isFinite(bounds.width) || !Number.isFinite(bounds.height) || bounds.width < 1 || bounds.height < 1) return { status: 'blocked' };
       const viewport = page.getViewport({ scale: Math.min(4, MAX_SIDE / Math.max(bounds.width, bounds.height)) });
       const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
       const context = canvas.getContext('2d');
@@ -38,17 +41,32 @@ export async function readSingleBankSlipBarcodeFromPdf(buffer: Buffer) {
       const image = context.getImageData(0, 0, canvas.width, canvas.height);
       const pixels = { data: image.data, width: image.width, height: image.height, colorSpace: 'srgb' as const };
       const symbols = await readBarcodes(pixels, { formats: ['ITF', 'Code128'], maxNumberOfSymbols: MAX_SYMBOLS });
-      if (symbols.length >= MAX_SYMBOLS) return null;
+      if (symbols.length >= MAX_SYMBOLS) return { status: 'blocked' };
       for (const symbol of symbols) {
-        const code = /^\d{44}$/.test(symbol.text) ? normalizedBankSlipLine(symbol.text) : null;
-        if (!code || !symbol.isValid) return null;
+        if (!/^\d{44}$/.test(symbol.text)) continue;
+        const code = normalizedBankSlipLine(symbol.text);
+        if (!code || !symbol.isValid) return { status: 'blocked' };
         codes.add(code);
-        if (codes.size > 1) return null;
+        if (codes.size > 1) return { status: 'blocked' };
       }
       page.cleanup();
     }
-    return codes.values().next().value ?? null;
+    const line = codes.values().next().value;
+    return line ? { status: 'confirmed', line } : { status: 'absent' };
   } finally {
     await task.destroy().catch(() => undefined);
   }
+}
+
+
+export async function verifyBankSlipPdf(buffer: Buffer, expectedLine: string) {
+  const extracted = await extractDeterministicFinancialDocumentText({
+    buffer, filename: 'boleto.pdf', contentType: 'application/pdf',
+  });
+  if (!extracted.complete) return false;
+  const lines = paymentBarcodeLinesFromText(extracted.text);
+  if (lines.length > 1 || (lines.length === 1 && lines[0] !== expectedLine)) return false;
+  const visual = await readBankSlipGraphicsFromPdf(buffer);
+  if (visual.status === 'blocked') return false;
+  return visual.status === 'confirmed' ? visual.line === expectedLine : lines.length === 1;
 }
