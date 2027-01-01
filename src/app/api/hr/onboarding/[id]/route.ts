@@ -1,3 +1,5 @@
+import { resolvePendingAccountantFiles, retryRejectedAccountantFiles } from '@/features/hr/accountant/correction-guard.server';
+import { accountantSendInProgress } from '@/features/hr/accountant/send-reservation';
 import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { ONBOARDING_FIELD_NOTE_MAX, ONBOARDING_FIELD_REASONS, onboardingCorrectionFields, onboardingFieldCorrectionsPending, readFieldCorrections, upsertFieldCorrection } from "@/lib/hr/onboarding-field-corrections";
 import { subjectKey } from "@/features/privacy/person-subject";
@@ -1076,6 +1078,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     if (!hasFormalizationPermission(access.permissions, 'onboarding.manage', access.isDefaultAdmin)) {
       return jsonError('Sem permissão para devolver documentos à pessoa.', 403);
     }
+    if (process.status === 'completed') return jsonError('A integração já foi encerrada.', 409);
     const returned = planAccountantDocumentReturn(process, {
       documentId: asString(body.documentId) ?? '',
       reason: asString(body.reason) ?? '',
@@ -1531,6 +1534,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     if (!requiredOnboardingIntegrationsResolved(process.integrationAlerts)) {
       return jsonError('Confirme a sincronização do Bizneo e do PDV Legal antes de finalizar.', 409);
     }
+    await retryRejectedAccountantFiles(snap);
     update.status = 'completed';
     update.currentStage = 'done';
     update.currentStageStartedAt = now;
@@ -1585,7 +1589,15 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
       && (!current.updateTime || !snap.updateTime?.isEqual(current.updateTime))) {
       throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de continuar.' });
     }
-    if (current.get('status') === 'cancelled' || action === 'cancel' && current.get('status') === 'completed') throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de continuar.' });
+    const currentStatus = current.get('status');
+    const requiresOpenProcess = action === 'cancel' || action === 'update_expected_admission_date' || action === 'return_accountant_document';
+    if (currentStatus === 'cancelled' || (requiresOpenProcess && currentStatus === 'completed')) {
+      throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de continuar.' });
+    }
+    if ((action === 'cancel' || action === 'complete') && accountantSendInProgress(current.get('accountantWorkflow'), Date.now())) {
+      throw new AppError({ code: 'ACCOUNTANT_SEND_IN_PROGRESS', kind: 'CONFLICT', safeMessage: 'Aguarde o envio ao contador terminar antes de encerrar a integração.' });
+    }
+    if (action === 'complete') await resolvePendingAccountantFiles(tx, ref);
     tx.set(ref, update, { merge: true });
     if (action === 'mark_field_correction' || action === 'clear_field_correction') {
       tx.create(ref.collection('audit').doc(), {

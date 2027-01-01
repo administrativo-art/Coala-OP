@@ -3,6 +3,7 @@ import { portalRoute, onboardingLink } from "@/lib/security/portal-route.server"
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
+import { assertAccountantProcessOpen } from '@/features/hr/accountant/correction-guard.server';
 import { hashAccountantToken } from '@/features/hr/accountant/workflow';
 import { prepareAccountantRegistryUpload, registryUploadAlreadyExists, storeAccountantRegistryUpload } from '@/features/hr/accountant/registry-upload.server';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
@@ -37,6 +38,7 @@ export const POST = secureRoute(portalRoute("POST", "/api/hr/accountant/[token]"
   const { token } = await context.params; const snapshot = security.actor.snapshot;
   if (!snapshot) return NextResponse.json({ error: 'Link inválido.' }, { status: 404 });
   const process = snapshot.data(); const workflow = record(process.accountantWorkflow); const current = record(workflow.registryDocument);
+  assertAccountantProcessOpen(process.status);
   const expiresAt = text(process.accountantTokenExpiresAt, 40);
   if (!(Date.parse(expiresAt) > Date.now())) return NextResponse.json({ error: 'Este link expirou.' }, { status: 410 });
   if (text(current.storagePath, 1500) && text(current.status, 30) !== 'rejected') return NextResponse.json({ error: 'A ficha já foi enviada e está em conferência.' }, { status: 409 });
@@ -48,18 +50,21 @@ export const POST = secureRoute(portalRoute("POST", "/api/hr/accountant/[token]"
   }
   const now = new Date().toISOString();
   const evidence = clientEvidence(request);
-  const registryDocument = await storeAccountantRegistryUpload({
+  await storeAccountantRegistryUpload({
     processId: snapshot.id,
     candidateName: text(process.candidateName, 180),
     upload: validation.upload,
     uploadedAt: now,
     uploader: 'accountant_public_link',
     ...evidence,
+    correction: {
+      snapshot,
+      save: (tx, registryDocument) => {
+        tx.set(snapshot.ref, { accountantWorkflow: { ...workflow, status: 'registry_received', registryDocument, updatedAt: now }, updatedAt: now }, { merge: true });
+        tx.set(snapshot.ref.collection('accountantEvents').doc(randomUUID()), { type: 'ACCOUNTANT_REGISTRY_UPLOADED', at: now, actorId: null, actorEmail: null, versionId: registryDocument.versionId, hashSha256: registryDocument.hashSha256, size: registryDocument.size, ...evidence });
+        tx.set(hrDbAdmin.collection('hrNotifications').doc(`accountant_registry_${snapshot.id}_${registryDocument.versionId}`), { type: 'accountant_registry_received', status: 'pending', onboardingId: snapshot.id, title: 'Ficha de registro recebida', message: `A contabilidade enviou a ficha de registro de ${text(process.candidateName, 240) || 'um colaborador'}.`, channels: ['in_app'], recipient: { strategy: 'hr_pool' }, createdAt: now, updatedAt: now });
+      },
+    },
   });
-  await Promise.all([
-    snapshot.ref.set({ accountantWorkflow: { ...workflow, status: 'registry_received', registryDocument, updatedAt: now }, updatedAt: now }, { merge: true }),
-    snapshot.ref.collection('accountantEvents').doc(randomUUID()).set({ type: 'ACCOUNTANT_REGISTRY_UPLOADED', at: now, actorId: null, actorEmail: null, versionId: registryDocument.versionId, hashSha256: registryDocument.hashSha256, size: registryDocument.size, ...evidence }),
-    hrDbAdmin.collection('hrNotifications').doc(`accountant_registry_${snapshot.id}_${registryDocument.versionId}`).set({ type: 'accountant_registry_received', status: 'pending', onboardingId: snapshot.id, title: 'Ficha de registro recebida', message: `A contabilidade enviou a ficha de registro de ${text(process.candidateName, 240) || 'um colaborador'}.`, channels: ['in_app'], recipient: { strategy: 'hr_pool' }, createdAt: now, updatedAt: now }),
-  ]);
   return NextResponse.json({ ok: true });
 });

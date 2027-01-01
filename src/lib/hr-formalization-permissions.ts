@@ -116,3 +116,8 @@ export function hasFormalizationPermission(
     case "sensitiveData.view": return fullWorkflowAccess || formalization.sensitiveData.view;
   }
 }
+
+/** O CPF da integração exige autorização explícita, ainda que o perfil conduza as etapas. */
+export function canViewOnboardingCpf(permissions: PermissionSet, isDefaultAdmin = false) {
+  return isDefaultAdmin || permissions.hr?.formalization?.sensitiveData?.view === true;
+}
