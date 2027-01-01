@@ -141,4 +141,8 @@ test('P5: dados da etapa e valores legados têm a mesma validação para gerar',
     ...generation, hiddenCpfReady: true,
     form: { ...form, employerCnpj: '11.222.333/0001-81', educationLevel: 'Ensino médio' },
   }), []);
+  const redactedForm = { ...form, maritalStatus: '' };
+  assert.deepEqual(missingAccountantGenerationFields({
+    ...generation, form: redactedForm, documentMaritalStatusReady: true,
+  }), missingAccountantGenerationFields(generation));
 });

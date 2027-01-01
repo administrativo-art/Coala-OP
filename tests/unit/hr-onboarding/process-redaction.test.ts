@@ -54,18 +54,20 @@ test('P5: só quem pode gerar recebe as pendências e a confirmação de CPF ocu
   const process = {
     currentStage: 'document_review', publicFormSubmittedAt: '2027-01-01',
     publicFormAnswers: { cpf: '12345678909' },
-    documents: [{ id: 'identity', required: true, status: 'approved' }],
+    documents: [{ id: 'identity', required: true, status: 'approved', extractedFields: { maritalStatus: 'Casado(a)' } }],
     asoWorkflow: { asoDocument: { status: 'approved' } },
   };
   const viewer = redactOnboardingProcess(process, accessWith(p => { p.hr.formalization.accountant.view = true; }));
   assert.equal(viewer.accountantEmployeeCpfReady, undefined);
   assert.equal(viewer.accountantGenerationBlockers, undefined);
+  assert.equal(viewer.accountantDocumentMaritalStatusReady, undefined);
   const manager = redactOnboardingProcess(process, accessWith(p => { p.hr.formalization.accountant.manage = true; }));
   assert.equal(manager.accountantEmployeeCpfReady, true);
+  assert.equal(manager.accountantDocumentMaritalStatusReady, true);
   assert.deepEqual(manager.accountantGenerationBlockers, [
     'arquivo auditável dos documentos aprovados', 'número e série da Carteira de Trabalho',
   ]);
-  assert.doesNotMatch(JSON.stringify(manager), /12345678909/);
+  assert.doesNotMatch(JSON.stringify(manager), /12345678909|Casado/);
   const managerWithSensitiveAccess = redactOnboardingProcess(process, accessWith(p => {
     p.hr.formalization.accountant.manage = true;
     p.hr.formalization.sensitiveData.view = true;

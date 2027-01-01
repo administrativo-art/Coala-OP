@@ -37,6 +37,16 @@ function normalizeField([key, label, max]: ReviewedFormField, value: unknown) {
   return { error: null, value: key === 'employerCnpj' ? CnpjValidator.clean(normalized) : normalized };
 }
 
+export function approvedAccountantDocumentMaritalStatus(documents: unknown) {
+  if (!Array.isArray(documents)) return '';
+  for (const document of documents) {
+    const row = record(document);
+    const status = informed(record(row.extractedFields).maritalStatus);
+    if (row.status === 'approved' && maritalStatusIsInformed(status)) return status;
+  }
+  return '';
+}
+
 export function resolveAccountantFormText(process: object | null, sources: { jobFunction?: object; role?: object } = {}): AccountantFormText {
   const onboarding = record(process);
   const saved = record(record(onboarding.accountantWorkflow).formData);
@@ -46,15 +56,11 @@ export function resolveAccountantFormText(process: object | null, sources: { job
   const periodDays = (value: unknown) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null;
   const firstPeriod = periodDays(record(probation.config).firstPeriodDays) ?? periodDays(record(schedule.firstPeriod).days);
   const secondPeriod = periodDays(record(probation.config).secondPeriodDays) ?? periodDays(record(schedule.secondPeriod).days);
-  const maritalStatus = Array.isArray(onboarding.documents)
-    ? onboarding.documents.filter(doc => record(doc).status === 'approved')
-      .map(doc => record(record(doc).extractedFields).maritalStatus).find(maritalStatusIsInformed)
-    : undefined;
   const defaults: Record<AccountantFormTextField, unknown[]> = {
     companyName: [onboarding.employerUnitName, onboarding.unitName],
     employerCnpj: [onboarding.employerCnpj],
     employeeName: [answers.fullName, onboarding.candidateName],
-    maritalStatus: [answers.maritalStatus, maritalStatus],
+    maritalStatus: [answers.maritalStatus, approvedAccountantDocumentMaritalStatus(onboarding.documents)],
     employeeCpf: [answers.cpf],
     educationLevel: [answers.educationLevel],
     jobFunction: [onboarding.functionName, onboarding.jobRoleName],
@@ -73,9 +79,11 @@ export function missingAccountantGenerationFields(input: {
   admissionDate: unknown;
   salaryReady: boolean;
   hiddenCpfReady?: boolean;
+  documentMaritalStatusReady?: boolean;
 }) {
   const missing = REVIEWED_FORM_FIELDS.filter(field => {
     const [key] = field;
+    if (key === 'maritalStatus' && input.documentMaritalStatusReady) return false;
     return key === 'employeeCpf' && input.hiddenCpfReady !== undefined
       ? !input.hiddenCpfReady
       : Boolean(normalizeField(field, input.form[key]).error);
