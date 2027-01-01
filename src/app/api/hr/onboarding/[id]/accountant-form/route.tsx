@@ -1,4 +1,3 @@
-import { AppError } from '@/lib/observability';
 import { secureRoute } from '@/lib/security/secure-route.server';
 import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,6 +11,7 @@ import {
   FAMILY_SALARY_LIMIT_2026,
   FAMILY_SALARY_QUOTA_2026,
 } from '@/features/hr/accountant/dependent-analysis';
+import { assertAccountantProcessOpen, assertAccountantSensitiveAccess, saveAccountantFileCorrection } from '@/features/hr/accountant/correction-guard.server';
 import { releaseCopiedAnswers } from '@/features/hr/accountant/person-data';
 import { accountantGenerationBlockers } from '@/features/hr/accountant/workflow';
 import {
@@ -41,6 +41,8 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   const id = snapshot.id;
   const processRef = snapshot.ref;
   const onboarding = snapshot.data() ?? {};
+  assertAccountantProcessOpen(onboarding.status);
+  assertAccountantSensitiveAccess(access);
   const documents = Array.isArray(onboarding.documents) ? onboarding.documents as OnboardingDocument[] : [];
   const missing = accountantGenerationBlockers(onboarding, hasFormalizationPermission(access.permissions, 'documents.view', access.isDefaultAdmin));
   if (missing.length) return NextResponse.json({ error: `A etapa do contador ainda não pode começar. Falta: ${missing.join('; ')}.` }, { status: 409 });
@@ -99,19 +101,18 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   const generatedId = randomUUID(); const now = new Date().toISOString();
   const fileName = `formulario-admissao-contabilidade-${safeFilePart(employeeName)}.pdf`;
   const storagePath = `hr/onboarding/${id}/generated/accountant-forms/${generatedId}.pdf`;
-  await getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath).save(buffer, { resumable: false, metadata: { contentType: 'application/pdf', cacheControl: 'private, max-age=0, no-store', metadata: { onboardingId: id, generatedId, hashSha256 } } });
+  const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath);
   const generated = { id: generatedId, kind: 'accountant_admission_form', templateVersion: '2.0', mimeType: 'application/pdf', fileName, storagePath, hashSha256, generatedAt: now, generatedBy: access.decoded.uid, generatedByEmail: access.decoded.email ?? null };
   const formData = releaseCopiedAnswers({ ...previousFormData, ...reviewedFormData, monthlySalary }, answers);
   const keepReviewedMaritalStatus = text(previousFormData.maritalStatus, 80) === reviewedFormData.maritalStatus;
   if (!keepReviewedMaritalStatus && accountantMaritalStatusUsesDocument(onboarding, reviewedFormData.maritalStatus)) {
     formData.maritalStatus = null;
   }
-  // Se o processo mudou enquanto o PDF era montado (devolução de documento, por exemplo), nada é gravado.
-  await hrDbAdmin.runTransaction(async (tx) => {
-    const current = await tx.get(processRef);
-    if (!current.updateTime || !snapshot.updateTime?.isEqual(current.updateTime)) {
-      throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela e gere o formulário de novo.' });
-    }
+  await saveAccountantFileCorrection(snapshot, file, 'accountant_form', () => file.save(buffer, {
+    resumable: false,
+    timeout: 60_000,
+    metadata: { contentType: 'application/pdf', cacheControl: 'private, max-age=0, no-store', metadata: { onboardingId: id, generatedId, hashSha256 } },
+  }), (tx) => {
     tx.set(processRef.collection('generatedDocuments').doc(generatedId), generated);
     tx.set(processRef, {
       stages: applyOnboardingSignatureMode(normalizeOnboardingStages(onboarding.stages), onboarding.generateSignatureDocuments === true),

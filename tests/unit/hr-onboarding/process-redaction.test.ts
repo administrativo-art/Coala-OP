@@ -50,7 +50,7 @@ test('mantém o arquivo quando o perfil possui visualização documental', () =>
   assert.equal((result.documents as Array<Record<string, unknown>>)[0].fileUrl, 'https://storage/document');
 });
 
-test('P5: só quem pode gerar recebe as pendências e a confirmação de CPF oculto', () => {
+test('P5: quem pode editar recebe as pendências e quem pode gerar precisa do acesso a dados sensíveis', () => {
   const process = {
     currentStage: 'document_review', publicFormSubmittedAt: '2027-01-01',
     publicFormAnswers: { cpf: '12345678909' },
@@ -66,7 +66,7 @@ test('P5: só quem pode gerar recebe as pendências e a confirmação de CPF ocu
   assert.equal(manager.accountantEmployeeCpfReady, true);
   assert.equal(manager.accountantHiddenMaritalStatusReady, true);
   assert.deepEqual(manager.accountantGenerationBlockers, [
-    'arquivo auditável dos documentos aprovados', 'número e série da Carteira de Trabalho',
+    'permissão para consultar dados sensíveis do formulário', 'arquivo auditável dos documentos aprovados', 'número e série da Carteira de Trabalho',
   ]);
   assert.doesNotMatch(JSON.stringify(manager), /12345678909|Casado/);
   const managerWithSensitiveAccess = redactOnboardingProcess(process, accessWith(p => {
@@ -74,7 +74,9 @@ test('P5: só quem pode gerar recebe as pendências e a confirmação de CPF ocu
     p.hr.formalization.sensitiveData.view = true;
   }));
   assert.equal(managerWithSensitiveAccess.accountantEmployeeCpfReady, undefined);
-  assert.deepEqual(managerWithSensitiveAccess.accountantGenerationBlockers, manager.accountantGenerationBlockers);
+  assert.deepEqual(managerWithSensitiveAccess.accountantGenerationBlockers, [
+    'arquivo auditável dos documentos aprovados', 'número e série da Carteira de Trabalho',
+  ]);
 });
 
 test('P5: trocar ou retirar o documento não torna visível uma cópia legada do estado civil', () => {

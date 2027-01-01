@@ -3,7 +3,7 @@ import { accountantGenerationBlockers } from '@/features/hr/accountant/workflow'
 import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
 import { DOCUMENT_ANALYSIS_UNAVAILABLE } from '@/lib/hr/employee-document-options';
 import type { assertFormalizationAccess } from '@/features/hr/lib/server-access';
-import { hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
+import { canViewOnboardingCpf, hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
 
 type FormalizationAccess = NonNullable<Awaited<ReturnType<typeof assertFormalizationAccess>>>;
 
@@ -14,6 +14,18 @@ function numberValue(value: unknown) {
     return Number.isFinite(parsed) ? parsed : null;
   }
   return null;
+}
+
+export function omitAsoRequestCpf<T extends Record<string, unknown>>(validation: T) {
+  const redacted = { ...validation };
+  delete redacted.candidateCpf;
+  return redacted;
+}
+
+export function omitAsoWorkflowCpf(workflow: Record<string, unknown>) {
+  const validation = workflow.requestValidation;
+  if (!validation || typeof validation !== 'object' || Array.isArray(validation)) return workflow;
+  return { ...workflow, requestValidation: omitAsoRequestCpf(validation as Record<string, unknown>) };
 }
 
 export function redactOnboardingProcess(
@@ -29,7 +41,13 @@ export function redactOnboardingProcess(
     hasFormalizationPermission(access.permissions, action, access.isDefaultAdmin);
   const canGenerateAccountantForm = result.employmentRelationshipType !== 'pj' && allowed('accountant.manage');
   const canViewDocuments = allowed('documents.view');
-  if (canGenerateAccountantForm) result.accountantGenerationBlockers = accountantGenerationBlockers(result, canViewDocuments);
+  const canViewCpf = canViewOnboardingCpf(access.permissions, access.isDefaultAdmin);
+  if (canGenerateAccountantForm) {
+    result.accountantGenerationBlockers = [
+      ...(!canViewCpf ? ['permissão para consultar dados sensíveis do formulário'] : []),
+      ...accountantGenerationBlockers(result, canViewDocuments),
+    ];
+  }
   const accountantWorkflow = result.accountantWorkflow && typeof result.accountantWorkflow === 'object' && !Array.isArray(result.accountantWorkflow)
     ? result.accountantWorkflow as Record<string, unknown>
     : null;
@@ -91,6 +109,9 @@ export function redactOnboardingProcess(
       return document;
     });
   }
+  const answers = result.publicFormAnswers && typeof result.publicFormAnswers === 'object' && !Array.isArray(result.publicFormAnswers)
+    ? result.publicFormAnswers as Record<string, unknown>
+    : null;
   if (!allowed('sensitiveData.view')) {
     result.sensitiveHidden = true;
     if (canGenerateAccountantForm) {
@@ -105,20 +126,24 @@ export function redactOnboardingProcess(
     }
     delete result.monthlySalary;
     if (accountantFormData) delete accountantFormData.monthlySalary;
-    const answers = result.publicFormAnswers && typeof result.publicFormAnswers === 'object' && !Array.isArray(result.publicFormAnswers)
-      ? { ...(result.publicFormAnswers as Record<string, unknown>) }
-      : null;
     if (answers) {
-      for (const key of ['cpf', 'rg', 'identityNumber', 'bankName', 'bankAgency', 'bankAccount', 'pixKey', 'ctpsNumber', 'ctpsSeries']) delete answers[key];
+      for (const key of ['rg', 'identityNumber', 'bankName', 'bankAgency', 'bankAccount', 'pixKey', 'ctpsNumber', 'ctpsSeries']) delete answers[key];
+    }
+  }
+  if (!canViewCpf) {
+    if (accountantFormData) delete accountantFormData.employeeCpf;
+    if (answers) {
+      delete answers.cpf;
+      delete answers.representativeCpf;
       if (Array.isArray(answers.children)) {
-        answers.children = answers.children.map(child => {
-          if (!child || typeof child !== 'object' || Array.isArray(child)) return child;
-          const safeChild = { ...(child as Record<string, unknown>) };
-          delete safeChild.cpf;
-          return safeChild;
-        });
+        for (const child of answers.children) {
+          if (child && typeof child === 'object' && !Array.isArray(child)) delete (child as Record<string, unknown>).cpf;
+        }
       }
-      result.publicFormAnswers = answers;
+    }
+    const aso = result.asoWorkflow;
+    if (aso && typeof aso === 'object' && !Array.isArray(aso)) {
+      result.asoWorkflow = omitAsoWorkflowCpf(aso as Record<string, unknown>);
     }
   }
   return result;
