@@ -203,6 +203,104 @@ test('Coala consulta e concilia fatura legada sem ambiente com operador da unida
   await verifyLegacyCardWorkspace({request, token, original:true});
 });
 
+test('evidências da Pepper exigem administrador, par exato e consulta sem cache', async t => {
+  const { GET } = await import('../../src/app/api/financial/data/route.ts');
+  const uid = 'pepper-evidence-admin';
+  const viewerUid = 'pepper-evidence-viewer';
+  const token = await actor(uid, { isDefaultAdmin: true, permissions: { financial: { view: true } } });
+  const viewer = await actor(viewerUid, { permissions: { financial: { view: true } } });
+  t.after(async () => {
+    for (const id of [uid, viewerUid]) {
+      await Promise.all([dbAdmin.collection('profiles').doc(id).delete(),
+        dbAdmin.collection('users').doc(id).delete(), authAdmin.deleteUser(id)]);
+    }
+  });
+  const headers = { 'x-coala-pepper-previous': 'boleto-a', 'x-coala-pepper-current': 'boleto-b' };
+  const call = (bearer, filter = '', override = {}) => GET(new NextRequest(
+    'http://localhost/api/financial/data?view=pepper-recurring-evidence' + filter,
+    { headers: { ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...headers, ...override } },
+  ), { params: Promise.resolve({}) });
+  assert.equal((await call()).status, 401);
+  assert.equal((await call(viewer)).status, 403);
+  assert.equal((await call(token, '&path=transactions')).status, 400);
+  assert.equal((await call(token, '&view=pepper-recurring-evidence')).status, 400);
+  assert.equal((await call(token, '', { 'x-coala-pepper-current': 'boleto-a' })).status, 400);
+  assert.equal((await call(token, '', { 'x-coala-pepper-current': '../outro' })).status, 400);
+  assert.equal((await call(token, '', { 'x-coala-pepper-current': 'boleto-b, boleto-c' })).status, 400);
+  const allowed = await call(token);
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(await allowed.json(), { status: 'evidence_unavailable' });
+  assert.equal((await GET(request('GET',
+    '/api/financial/data?path=integrationState%2Fpepper-rule-versions_coala%2Fversions', token),
+    { params: Promise.resolve({}) })).status, 403);
+
+  const { financialDbAdmin: db } = await import('../../src/lib/firebase-financial-admin.ts');
+  const { pepperRuleFingerprint, pepperRulesSchema } = await import('../../src/features/financial/inbox/pepper-policy.ts');
+  const { pepperApprovalEventRef, pepperRuleVersionRef } = await import('../../src/features/financial/inbox/pepper-recurring-evidence.server.ts');
+  const workspaceId = 'coala';
+  const settings = db.collection('financialInboxSettings').doc(workspaceId);
+  const baseline = await settings.get();
+  const written = [];
+  t.after(async () => {
+    await Promise.all(written.map(ref => ref.delete()));
+    await (baseline.exists ? settings.set(baseline.data()) : settings.delete());
+  });
+  const expected = { status: 'available' };
+  for (const [key, id, competence, variableCents] of [
+    ['previous', 'boleto-a', '2026-11', 10000], ['current', 'boleto-b', '2026-12', 12000],
+  ]) {
+    const documentSha256 = (key === 'previous' ? 'a' : 'b').repeat(64);
+    const provisionId = 'previsao-' + id;
+    const [rule] = pepperRulesSchema.parse([{
+      id: 'regra-' + id, inboxApproval: { messageId: id, provisionId, documentSha256 },
+      unitId: 'unit-a', supplierEntityId: 'supplier-demo', senderDomain: 'example.test',
+      supplierCnpj: '11222333000181', customerAccount: '123456',
+      payer: { entityId: 'payer-demo', cnpj: '00000000000191', legalName: 'Pagador de teste' },
+      accountPlanId: 'account-demo', description: 'Série de teste', schedulePayment: 'due_date', referenceResultCenterId: 'center-demo',
+      apportionments: [], operations: ['reconcile_forecast'], maxAmountCents: 75000,
+      validFrom: competence + '-01', validUntil: competence + '-20', approvedBy: uid,
+      amountReview: { seriesKey: 'series-demo', fixedAccountPlanId: 'fixed-account',
+        variableAccountPlanId: 'variable-account', maxDifferenceCents: 20000 },
+    }]);
+    const ruleFingerprint = pepperRuleFingerprint(rule);
+    const review = settings.collection('pepperReviews').doc(id);
+    const approval = settings.collection('events').doc('aprovar-' + id);
+    const answer = settings.collection('events').doc(`pepper-review_${id}_1`);
+    const archive = pepperRuleVersionRef(workspaceId, ruleFingerprint);
+    const fixedCents = 50000;
+    const billedCents = fixedCents + variableCents;
+    written.push(review, approval, answer, archive);
+    await Promise.all([
+      review.create({ workspaceId, unitId: rule.unitId, ruleId: rule.id,
+        status: 'answered', pendingField: 'amount', competence, ruleFingerprint, version: 1, documentSha256,
+        amount: { billedCents, current: { id: provisionId, competence, fixedCents, variableCents: 10000 },
+          printedAmounts: { documentShas: [documentSha256], fixedCents, variableCents } },
+        amountAnswer: { version: 1, fixedCents, variableCents } }),
+      approval.create({ type: 'PEPPER_INBOX_AMOUNT_RULE_APPROVED', workspaceId, actorId: uid,
+        messageId: id, provisionId, documentSha256, ruleFingerprint }),
+      answer.create({ type: 'PEPPER_AMOUNT_ANSWERED', workspaceId, actorId: uid, unitId: rule.unitId, reviewId: id, version: 1,
+        amountDecision: { targetExpenseId: provisionId, documentSha256, fixedCents, variableCents, billedCents } }),
+      archive.create({ workspaceId, rule }),
+    ]);
+    expected[key] = { competence, state: 'answered', reviewVersion: 1, ruleFingerprint,
+      ruleSource: 'approval_event', decision: { fixedCents, variableCents, billedCents } };
+  }
+  const available = await call(token);
+  assert.equal(available.status, 200);
+  assert.deepEqual(await available.json(), expected);
+
+  await settings.set({ pepperPreparationRules: ['regra inválida'] }, { merge: true });
+  assert.deepEqual(await (await call(token)).json(), expected);
+
+  const canonical = pepperApprovalEventRef(settings, expected.previous.ruleFingerprint);
+  written.push(canonical);
+  await canonical.create((await settings.collection('events').doc('aprovar-boleto-a').get()).data());
+  assert.deepEqual(await (await call(token)).json(), expected);
+  await canonical.update({ actorId: viewerUid });
+  assert.deepEqual(await (await call(token)).json(), { status: 'evidence_unavailable' });
+});
+
 test('diagnóstico do extrato exige administrador atual, token e conta vinculada e devolve somente projeção', async t => {
   const { GET } = await import('../../src/app/api/financial/data/route.ts');
   const { financialDbAdmin: db } = await import('../../src/lib/firebase-financial-admin.ts');

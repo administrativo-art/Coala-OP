@@ -21,6 +21,8 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 
 ### Planos avulsos ainda não unificados
 
+- **Evidências recorrentes da Pepper (01/01/2027).** [Consulta de leitura pela CLI](plano-agente-diario-caixa.md#evidências-recorrentes-pela-cli) e preservação da versão de novas aprovações individuais. Impacta o plano da Caixa e da Pepper e a validação futura de regras recorrentes.
+
 - **Pepper Potts na Caixa de Cobranças (30/12)** tem rotina diária às 08h, no horário de São Luís, com primeira execução validada em simulação. O [catálogo proposto](plano-agente-diario-caixa.md#catálogo-proposto-de-atuação) define reconhecimento, ajuste de valores e revisão de provisões recorrentes pelo Coala Go. Afeta os planos de provisões, identificação de favorecidos e reconhecimento de cobranças já tratadas. A autorização financeira e o envio seguem o fluxo vigente do Inter.
 - **Autenticação na Caixa de Cobranças (31/12).** A rotina da Pepper passa a exigir a avaliação do provedor de recebimento. O reprocessamento individual consulta novamente mensagens legadas e mantém em revisão os casos sem confirmação. A mudança afeta o [plano da rotina da Caixa](plano-agente-diario-caixa.md) e a [triagem de cobranças](../engineering/flows/financial-inbox.md).
 - **Versões do mesmo boleto (31/12).** A Caixa e a Pepper passam a usar uma versão para análise quando o mesmo link entrega PDFs com identidade financeira coincidente. O histórico preserva os arquivos e a prova de ordem existente continua baseada no hash exato. [Fluxo da Caixa](../engineering/flows/financial-inbox.md).
