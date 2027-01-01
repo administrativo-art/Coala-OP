@@ -59,7 +59,7 @@ const nextConfig = {
       ...pdfAnalysisRuntimeAssets,
       './node_modules/zxing-wasm/dist/reader/zxing_reader.wasm',
       './node_modules/tesseract.js/src/**',
-      './node_modules/tesseract.js-core/tesseract-core*-lstm*',
+      './node_modules/tesseract.js-core/tesseract-core*.wasm',
       './node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
     ],
     '/api/financial/inbox/*/analyze': pdfAnalysisRuntimeAssets,
