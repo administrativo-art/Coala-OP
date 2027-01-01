@@ -148,6 +148,12 @@ test('cria rascunho com comprovante, envia e analisa pedido atribuído', async (
   expect(submitted).toBe(1);
 
   await page.goto('/dashboard/dp/requests', { waitUntil: 'domcontentloaded' });
+  await page.addStyleTag({ content: '#firebase-emulator-warning, .firebase-emulator-warning { display: none !important }' });
+  const newAbsence = page.getByRole('button', { name: 'Nova ausência', exact: true });
+  const absencePicker = page.locator('[data-ui="side-panel"]').filter({ has: page.getByRole('heading', { name: 'Nova ausência', exact: true }) });
+  await newAbsence.click();
+  await expect(absencePicker).toBeVisible();
+  await absencePicker.getByRole('button', { name: 'Fechar', exact: true }).click();
   await page.getByRole('button', { name: /Ausência E2E.*10\/11\/2026/ }).click();
   const reviewPanel = page.locator('[data-ui="side-panel"]').filter({ has: page.getByRole('heading', { name: 'Ausência E2E' }) });
   await expect(reviewPanel.getByText('Pessoa em análise E2E', { exact: true })).toBeVisible();
@@ -161,7 +167,7 @@ test('cria rascunho com comprovante, envia e analisa pedido atribuído', async (
   await page.getByRole('button', { name: 'Marcar como lido' }).click();
   await expect.poll(() => noticeMarked).toBe(true);
 
-  await page.getByRole('button', { name: 'Nova ausência' }).click();
+  await newAbsence.click();
   await page.getByRole('combobox', { name: 'Colaborador' }).click();
   await page.getByRole('option', { name: E2E_ABSENCE_BENEFICIARY.name }).click();
   await page.getByRole('button', { name: 'Preencher ausência' }).click();
