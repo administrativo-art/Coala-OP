@@ -62,7 +62,7 @@ async function nativeHydrationFixture(page: Page, manualSync: boolean) {
   const absentRef = ref.parent.doc(`${E2E_CASH_COUNTING.operatorId}_debit_card`);
   await absentRef.set({ ...cash, id: absentRef.id, channel: "debit_card", channelLabel: "Cartão débito", expectedCents: 20000, calculatedExpectedCents: 20000,
     reportedCents: 20000, countedCents: 20000, pdvSales: { version: 1, amountCents: 20000 }, metadata: {} });
-  const secondOperatorId = "operator-second-e2e";
+  const secondOperatorId = E2E_CASH_COUNTING.secondOperatorId;
   if (manualSync) {
     const second = ref.parent.doc(`${secondOperatorId}_cash`);
     await second.set({ ...cash, id: second.id, operatorId: secondOperatorId, operatorName: "Operador Segundo E2E", expectedCents: 4000, calculatedExpectedCents: 4000,
@@ -164,7 +164,7 @@ for (const surface of ["modal", "página"] as const) {
       expect(response.status()).toBe(200);
       const initial = await response.json();
       expect(initial.closure.kioskId).toBe(E2E_CASH_COUNTING.kioskId);
-      expect(initial.operators.map((item: { operatorId: string }) => item.operatorId).sort()).toEqual([E2E_CASH_COUNTING.operatorId, "operator-second-e2e"].sort());
+      expect(initial.operators.map((item: { operatorId: string }) => item.operatorId).sort()).toEqual([E2E_CASH_COUNTING.operatorId, E2E_CASH_COUNTING.secondOperatorId].sort());
       expect(initial.operators.every((item: { status: string }) => item.status === "draft")).toBe(true);
       process.stdout.write(`[cash-page-ready] ${JSON.stringify({ status: response.status(), kioskId: initial.closure.kioskId, operators: initial.operators.map((item: { operatorId: string; status: string }) => ({ operatorId: item.operatorId, status: item.status })) })}\n`);
     }
