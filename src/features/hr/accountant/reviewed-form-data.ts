@@ -37,7 +37,7 @@ function normalizeField([key, label, max]: ReviewedFormField, value: unknown) {
   return { error: null, value: key === 'employerCnpj' ? CnpjValidator.clean(normalized) : normalized };
 }
 
-export function approvedAccountantDocumentMaritalStatus(documents: unknown) {
+function approvedAccountantDocumentMaritalStatus(documents: unknown) {
   if (!Array.isArray(documents)) return '';
   for (const document of documents) {
     const row = record(document);
@@ -45,6 +45,13 @@ export function approvedAccountantDocumentMaritalStatus(documents: unknown) {
     if (row.status === 'approved' && maritalStatusIsInformed(status)) return status;
   }
   return '';
+}
+
+export function accountantMaritalStatusUsesDocument(process: object, value: unknown) {
+  const onboarding = record(process);
+  const status = informed(value);
+  return Boolean(status && status !== informed(record(onboarding.publicFormAnswers).maritalStatus)
+    && status === approvedAccountantDocumentMaritalStatus(onboarding.documents));
 }
 
 export function resolveAccountantFormText(process: object | null, sources: { jobFunction?: object; role?: object } = {}): AccountantFormText {

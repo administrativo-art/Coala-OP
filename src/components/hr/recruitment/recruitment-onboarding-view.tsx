@@ -511,6 +511,7 @@ function accountantFormTextDraftFrom(
     ...form,
     employerCnpj: CnpjValidator.format(form.employerCnpj),
     employeeCpf: !process.sensitiveHidden && form.employeeCpf ? formatOnboardingCpf(form.employeeCpf) : '',
+    maritalStatus: process.accountantDocumentMaritalStatusReady ? '' : form.maritalStatus,
   };
 }
 

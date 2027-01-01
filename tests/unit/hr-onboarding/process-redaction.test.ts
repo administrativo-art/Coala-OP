@@ -54,6 +54,7 @@ test('P5: só quem pode gerar recebe as pendências e a confirmação de CPF ocu
   const process = {
     currentStage: 'document_review', publicFormSubmittedAt: '2027-01-01',
     publicFormAnswers: { cpf: '12345678909' },
+    accountantWorkflow: { formData: { maritalStatus: 'Casado(a)' } },
     documents: [{ id: 'identity', required: true, status: 'approved', extractedFields: { maritalStatus: 'Casado(a)' } }],
     asoWorkflow: { asoDocument: { status: 'approved' } },
   };

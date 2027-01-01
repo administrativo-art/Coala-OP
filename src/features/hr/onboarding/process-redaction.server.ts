@@ -1,4 +1,4 @@
-import { approvedAccountantDocumentMaritalStatus, resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
+import { accountantMaritalStatusUsesDocument, resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
 import { accountantGenerationBlockers } from '@/features/hr/accountant/workflow';
 import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
 import { DOCUMENT_ANALYSIS_UNAVAILABLE } from '@/lib/hr/employee-document-options';
@@ -53,8 +53,9 @@ export function redactOnboardingProcess(
     delete result.publicTokenExtendedBy;
   }
   const canViewDocuments = allowed('documents.view');
-  if (canGenerateAccountantForm && !canViewDocuments) {
-    result.accountantDocumentMaritalStatusReady = Boolean(approvedAccountantDocumentMaritalStatus(result.documents));
+  if (!canViewDocuments && accountantMaritalStatusUsesDocument(result, resolveAccountantFormText(result).maritalStatus)) {
+    if (accountantFormData) delete accountantFormData.maritalStatus;
+    if (canGenerateAccountantForm) result.accountantDocumentMaritalStatusReady = true;
   }
   if (Array.isArray(result.documents) || !canViewDocuments) {
     const documents = Array.isArray(result.documents) ? result.documents : [];

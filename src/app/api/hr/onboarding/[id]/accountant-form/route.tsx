@@ -19,7 +19,7 @@ import {
   salaryBaseFunctionId,
 } from '@/features/hr/compensation/job-function-salary';
 import { applyCoalaLetterheadToPdf } from '@/features/hr/documents/letterhead-pdf.server';
-import { missingAccountantGenerationFields, resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
+import { accountantMaritalStatusUsesDocument, missingAccountantGenerationFields, resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
 import { adminApp } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
@@ -100,6 +100,8 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   const storagePath = `hr/onboarding/${id}/generated/accountant-forms/${generatedId}.pdf`;
   await getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath).save(buffer, { resumable: false, metadata: { contentType: 'application/pdf', cacheControl: 'private, max-age=0, no-store', metadata: { onboardingId: id, generatedId, hashSha256 } } });
   const generated = { id: generatedId, kind: 'accountant_admission_form', templateVersion: '2.0', mimeType: 'application/pdf', fileName, storagePath, hashSha256, generatedAt: now, generatedBy: access.decoded.uid, generatedByEmail: access.decoded.email ?? null };
+  const formData = releaseCopiedAnswers({ ...previousFormData, ...reviewedFormData, monthlySalary }, answers);
+  if (accountantMaritalStatusUsesDocument(onboarding, reviewedFormData.maritalStatus)) formData.maritalStatus = null;
   // Se o processo mudou enquanto o PDF era montado (devolução de documento, por exemplo), nada é gravado.
   await hrDbAdmin.runTransaction(async (tx) => {
     const current = await tx.get(processRef);
@@ -112,7 +114,7 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
       currentStage: 'accountant',
       ...(onboarding.currentStage === 'accountant' ? {} : { currentStageStartedAt: now }),
       status: 'accountant_pending',
-      accountantWorkflow: { ...previousWorkflow, status: 'form_generated', latestFormId: generatedId, latestFormHashSha256: hashSha256, latestFormGeneratedAt: now, latestFormRequiresRegeneration: false, latestFormStaleReasons: [], latestFormInvalidatedAt: null, formValidation: null, formData: releaseCopiedAnswers({ ...previousFormData, ...reviewedFormData, monthlySalary }, answers), updatedAt: now }, updatedAt: now,
+      accountantWorkflow: { ...previousWorkflow, status: 'form_generated', latestFormId: generatedId, latestFormHashSha256: hashSha256, latestFormGeneratedAt: now, latestFormRequiresRegeneration: false, latestFormStaleReasons: [], latestFormInvalidatedAt: null, formValidation: null, formData, updatedAt: now }, updatedAt: now,
     }, { merge: true });
     tx.set(processRef.collection('accountantEvents').doc(randomUUID()), { type: 'ACCOUNTANT_FORM_GENERATED', at: now, actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, documentId: generatedId, hashSha256 });
   });
