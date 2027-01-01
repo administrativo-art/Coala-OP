@@ -184,6 +184,14 @@ export function bankSlipLinesFromText(value: string) {
   return [...new Set(paymentBarcodeCandidates(value).map(normalizedBankSlipLine).filter(line => line !== null))];
 }
 
+export function canonicalPaymentBarcode(value: string) {
+  return normalizedBankSlipLine(value) ?? normalizePaymentBarcode(value);
+}
+
+export function paymentBarcodeLinesFromText(value: string) {
+  return [...new Set(paymentBarcodeCandidates(value).map(canonicalPaymentBarcode).filter(line => line !== null))];
+}
+
 export function extractPaymentBarcode(value: string) {
   for (const candidate of paymentBarcodeCandidates(value)) {
     const normalized = normalizePaymentBarcode(candidate);

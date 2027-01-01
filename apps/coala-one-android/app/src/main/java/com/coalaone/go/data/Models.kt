@@ -19,7 +19,8 @@ import kotlinx.serialization.ExperimentalSerializationApi
     val dueDate: String? = null, val scheduledFor: String? = null, val payeeName: String? = null, val payeeDocument: String? = null,
     val payerName: String? = null, val payerDocument: String? = null, val createdAt: String = "", val paidAt: String? = null, val errorMessage: String? = null,
     val status: String = "", val origin: String? = null, val attentionReason: String? = null, val payeeNote: String? = null,
-    val units: List<String> = emptyList(), val category: String? = null, val competence: String? = null, val supplier: String? = null, val statementMatched: Boolean = false)
+    val units: List<String> = emptyList(), val category: String? = null, val competence: String? = null, val supplier: String? = null,
+    val statementMatched: Boolean = false, val supplierCnpjMismatch: Boolean = false, val registeredPayeeName: String? = null)
 @Serializable data class PepperCenter(val id: String, val name: String)
 @Serializable data class PepperReview(val id: String, val version: Int, val description: String, val competence: String, val centers: List<PepperCenter>, val amount: PepperAmountReview? = null)
 @Serializable data class PepperAmountReview(val billedCents: Long, val dueDate: String, val fixedLabel: String, val variableLabel: String, val current: PepperForecastAmounts, val future: List<PepperForecastAmounts> = emptyList(), val documentAvailable: Boolean = false, val expectedIdentityKind: String? = null, val expectedIdentityText: String? = null, val registeredAdjustment: PepperRegisteredAdjustment? = null, val documentComponents: List<PepperDocumentComponent> = emptyList())
@@ -37,7 +38,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 /** What the server allows on this payment right now: "authorize", "authorize_and_submit" or "submit". */
 @Serializable data class PaymentDetailResponse(val payment: PaymentItem, val actions: List<String> = emptyList(),
     val version: String = "", val hasDocument: Boolean = false, val requestedOn: String? = null, val expense: LinkedPaymentExpense? = null,
-    val canAuthorizeAndSubmitBoleto: Boolean = false)
+    val canAuthorizeAndSubmitBoleto: Boolean = false, val documentUnavailableReason: String? = null)
 @Serializable data class LinkedPaymentExpense(val reference: String, val category: String? = null, val unitName: String? = null,
     val referenceCenter: String? = null, val totalValue: Double? = null, val installment: PaymentExpenseInstallment? = null,
     val allocations: List<PaymentExpenseAllocation> = emptyList())

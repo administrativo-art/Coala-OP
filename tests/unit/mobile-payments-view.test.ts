@@ -78,7 +78,7 @@ test("documento de Pix já mascarado chega ao app e o conjunto de campos é fech
   assert.equal(item.payeeDocument, "***.***.***-09");
   assert.deepEqual(Object.keys(item).sort(), ["amount", "attentionReason", "category", "competence", "createdAt", "description", "dueDate",
     "errorMessage", "group", "id", "origin", "paidAt", "payeeDocument", "payeeName", "payeeNote", "payerDocument", "payerName", "rail",
-    "scheduledFor", "statementMatched", "status", "statusLabel", "supplier", "units"]);
+    "registeredPayeeName", "scheduledFor", "statementMatched", "status", "statusLabel", "supplier", "supplierCnpjMismatch", "units"]);
 });
 
 test('a unidade vem do rateio, das pessoas ou do centro, sem nome de colaborador', () => {
@@ -105,12 +105,16 @@ test('o Pix de ASO sem despesa usa o mês local de emissão da solicitação', (
 });
 
 test('o contexto da despesa não muda o favorecido e não vaza nome de colaborador', () => {
-  const context = mobileExpenseContext({ supplier: 'Fornecedor na despesa', personAllocations: [{ employeeName: 'Pessoa Sintética', resultCenter: 'A' }] });
+  const context = mobileExpenseContext({ supplier: 'Fornecedor na despesa', billingIdentity: { supplierTaxId: '33.333.333/0001-33' },
+    personAllocations: [{ employeeName: 'Pessoa Sintética', resultCenter: 'A' }] });
   const [item] = mobilePaymentsFor([{ ...boleto, expenseId: 'x' }], 'w', 'w', new Map([['x', context]]));
   assert.equal(item.payeeName, null);
   assert.equal(item.supplier, 'Fornecedor na despesa');
+  assert.equal(item.supplierCnpjMismatch, true);
+  assert.equal(toMobilePayment(boleto).supplierCnpjMismatch, false);
+  assert.equal(toMobilePayment(boleto, { ...context, supplierCnpj: '22222222000122' }).supplierCnpjMismatch, false);
   assert.equal(item.origin, 'Despesa');
-  assert.doesNotMatch(JSON.stringify(item), /Pessoa Sintética/);
+  assert.doesNotMatch(JSON.stringify(item), /Pessoa Sintética|33333333000133/);
 });
 
 test('atenção explica o motivo; fora de atenção não há motivo', () => {
@@ -124,12 +128,16 @@ test('pessoa declarada sem CPF leva a nota de titularidade', () => {
   assert.match(item.payeeNote!, /não verificou a titularidade/);
 });
 
-test("nome do favorecido do boleto vem do cadastro só por CNPJ exato e sem ambiguidade", () => {
+test("nome vindo do cadastro é separado do nome no boleto, com CNPJ exato e escopo do workspace", () => {
   const wanted = new Set(["22222222000122"]);
   const row = (name: string, document = "22.222.222/0001-22", extra = {}) => ({ name, document, ...extra });
-  assert.equal(mobileRegistryNames([row("Imobiliária"), row("Outra", "33333333000133")], wanted, "w").get("22222222000122"), "Imobiliária");
-  assert.equal(mobileRegistryNames([row("Imobiliária"), row("Homônima")], wanted, "w").size, 0);
-  assert.equal(mobileRegistryNames([row("Alheia", "22222222000122", { workspaceId: "outro" })], wanted, "w").size, 0);
+  assert.equal(mobileRegistryNames([row("Imobiliária"), row("Outra", "33333333000133")], wanted, "w", "w").get("22222222000122"), "Imobiliária");
+  assert.equal(mobileRegistryNames([row("Imobiliária"), row("Homônima")], wanted, "w", "w").size, 0);
+  assert.equal(mobileRegistryNames([row("Alheia", "22222222000122", { workspaceId: "outro" })], wanted, "w", "w").size, 0);
+  assert.equal(mobileRegistryNames([row("Cadastro legado")], wanted, "outro", "w").size, 0);
+  const unprinted = toMobilePayment(boleto, undefined, "Imobiliária");
+  assert.equal(unprinted.payeeName, null);
+  assert.equal(unprinted.registeredPayeeName, "Imobiliária");
   assert.equal(mobileBoletoCnpj({ barcodeSnapshot: { beneficiaryDocument: "12345678901" } } as any), null);
 });
 

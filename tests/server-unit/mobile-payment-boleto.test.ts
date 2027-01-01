@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { PDFDocument } from "pdf-lib";
+import * as parser from "../../src/features/financial/inbox/parser";
+import * as boletoPdf from "../../src/features/financial/payment-requests/boleto-pdf-barcode";
 import * as preflight from "../../src/features/financial/payment-requests/barcode-bank-preflight";
 import * as expenseBoleto from "../../src/features/financial/payment-requests/expense-boleto";
 import type * as Boleto from "../../src/features/financial/payment-requests/mobile-boleto.server";
@@ -9,14 +12,21 @@ import type { ServerUserContext } from "../../src/lib/auth-server";
 import { serverModuleLoader } from "../helpers/load-server-module";
 
 const LINE = "34191790010104351004791020150008291070026000";
-const request = (extra: Record<string, unknown> = {}) => ({ id: "expense_boleto_e1", sourceType: "expense_boleto", expenseId: "e1", paymentRail: "barcode",
+const request = (extra: Record<string, unknown> = {}) => ({ id: "expense_boleto_e1", sourceType: "expense_boleto", sourceId: "e1", expenseId: "e1", paymentRail: "barcode",
   amount: 10, barcodeSnapshot: { code: LINE, dueDate: "2099-01-10", scheduledFor: "2099-01-10", beneficiaryDocument: "22222222000122" }, ...extra }) as unknown as BankPaymentRequest;
 
 function harness() {
   const state = { inter: true, bank: [] as Record<string, unknown>[], bankError: false, expenseUnit: "unit_a", inboxUnit: "unit_a", inboxExpenseId: "e1",
-    attachments: [] as Record<string, unknown>[], stored: { workspaceId: "w", storagePath: "p.pdf", sha256: "", barcode: LINE } as Record<string, unknown> };
+    attachmentId: "", expenseInstallments: [{ number: 1 }],
+    contents: Buffer.from("pdf"), storageError: false,
+    attachments: [] as Record<string, unknown>[], stored: { workspaceId: "w", expenseId: "e1", storagePath: "p.pdf", sha256: createHash("sha256").update("pdf").digest("hex"), barcode: LINE } as Record<string, unknown> };
   const load = serverModuleLoader({
-    "firebase-admin/storage": { getStorage: () => ({ bucket: () => ({ file: () => ({ download: async () => [Buffer.from("pdf")] }) }) }) },
+    "firebase-admin/storage": { getStorage: () => ({ bucket: () => ({ file: () => ({ download: async () => {
+      if (state.storageError) throw new Error("Storage fora do ar");
+      return [state.contents];
+    } }) }) }) },
+    "@/features/financial/inbox/parser": parser,
+    "./boleto-pdf-barcode": boletoPdf,
     "@/features/financial/inbox/repository.server": { getFinancialInboxMessage: async () => ({
       workspaceId: "w", linkedExpenseId: state.inboxExpenseId, unitId: state.inboxUnit, attachments: state.attachments,
     }) },
@@ -24,8 +34,11 @@ function harness() {
     "@/lib/firebase-client-config": { firebaseClientConfig: { storageBucket: "b" } },
     // Only reads exist here: any write would throw.
     "@/lib/firebase-financial-admin": { financialDbAdmin: {
-      collection: () => ({ doc: () => ({ get: async () => ({ get: (key: string) => state.stored[key] }) }) }),
-      getAll: async () => [{ data: () => ({ workspaceId: "w", unitId: state.expenseUnit }) }],
+      collection: () => ({ doc: (id: string) => ({ get: async () => {
+        state.attachmentId = id;
+        return { get: (key: string) => state.stored[key] };
+      } }) }),
+      getAll: async () => [{ data: () => ({ workspaceId: "w", unitId: state.expenseUnit, installments: state.expenseInstallments }) }],
     } },
     "@/lib/workspace": { WORKSPACE_ID: "w" },
     "@/lib/observability/app-error": { AppError: Error },
@@ -70,6 +83,17 @@ test("PDF do boleto: cada origem pede a sua permissão e nunca escolhe arquivo n
   const expenses = actor({ view: true, expenses: { view: true } });
   const inbox = actor({ view: true, inbox: { view: true } });
   assert.equal((await module.loadMobileBoletoDocument(request(), expenses))?.storagePath, "p.pdf");
+  state.expenseInstallments = [{ number: 1 }, { number: 2 }];
+  assert.equal((await module.loadMobileBoletoDocument(request({
+    id: "expense_boleto_e1_2_v2_v2", supersedesPaymentRequestId: "expense_boleto_e1_2_v2", installmentNumber: 2,
+  }), expenses))?.storagePath, "p.pdf");
+  assert.equal(state.attachmentId, expenseBoleto.expenseBoletoAttachmentId("e1", 2));
+  state.expenseInstallments = [{ number: 1 }];
+  assert.equal(await module.loadMobileBoletoDocument(request({ sourceId: "e2" }), expenses), null);
+  const hash = state.stored.sha256;
+  state.stored.sha256 = "";
+  assert.equal(await module.loadMobileBoletoDocument(request(), expenses), null);
+  state.stored.sha256 = hash;
   state.expenseUnit = "unit_b";
   assert.equal(await module.loadMobileBoletoDocument(request(), expenses), null);
   state.expenseUnit = "unit_a";
@@ -101,4 +125,65 @@ test("PDF do boleto: cada origem pede a sua permissão e nunca escolhe arquivo n
   const sha256 = createHash("sha256").update("pdf").digest("hex");
   assert.equal(String(await module.readMobileBoletoDocument({ storagePath: "p", sha256 })), "pdf");
   assert.equal(await module.readMobileBoletoDocument({ storagePath: "p", sha256: "0".repeat(64) }), null);
+});
+
+async function pdfWithLines(lines: string[]) {
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage();
+  for (const [index, line] of lines.entries()) {
+    page.drawText(`Linha digitavel: ${line}`, { x: 30, y: 700 - index * 30, size: 12 });
+  }
+  return Buffer.from(await pdf.save());
+}
+
+function syntheticBankSlip(sequence: number) {
+  const suffix = String(sequence).padStart(39, "0");
+  for (let digit = 0; digit < 10; digit++) {
+    const line = parser.normalizedBankSlipLine(`3419${digit}${suffix}`);
+    if (line) return line;
+  }
+  throw new Error("Não foi possível montar um boleto sintético");
+}
+
+test("PDF enviado à despesa só fica disponível após ler a linha do arquivo arquivado", async () => {
+  const { state, module } = harness();
+  const expenses = actor({ view: true, expenses: { view: true } });
+  const expected = syntheticBankSlip(1);
+  const other = syntheticBankSlip(2);
+  const payment = request({ barcodeSnapshot: { code: expected } });
+  state.stored.barcode = expected;
+  const storePdf = async (lines: string[]) => {
+    state.contents = await pdfWithLines(lines);
+    state.stored.sha256 = createHash("sha256").update(state.contents).digest("hex");
+  };
+  await storePdf([expected]);
+  assert.deepEqual(await module.mobileBoletoAvailability(payment, expenses), { hasDocument: true });
+  for (const lines of [[], [other], [expected, other]]) {
+    await storePdf(lines);
+    assert.deepEqual(await module.mobileBoletoAvailability(payment, expenses), {
+      hasDocument: false, documentUnavailableReason: "Nenhum PDF acessível foi confirmado com o código deste boleto.",
+    });
+  }
+  state.storageError = true;
+  assert.deepEqual(await module.mobileBoletoAvailability(payment, expenses), {
+    hasDocument: false, documentUnavailableReason: "Não foi possível conferir o PDF agora. Tente recarregar o pagamento.",
+  });
+});
+
+test("PDF da Caixa com hash válido e código incorreto no arquivo nunca fica disponível", async () => {
+  const { state, module } = harness();
+  const inbox = actor({ view: true, inbox: { view: true } });
+  const expected = syntheticBankSlip(3);
+  const fromInbox = request({ sourceType: "financial_inbox", sourceId: "m1", barcodeSnapshot: { code: expected } });
+  const setDocument = async (line: string) => {
+    state.contents = await pdfWithLines([line]);
+    state.attachments = [{ contentType: "application/pdf", storagePath: "caixa.pdf",
+      sha256: createHash("sha256").update(state.contents).digest("hex"), extractedHints: { barcode: expected } }];
+  };
+  await setDocument(syntheticBankSlip(4));
+  assert.deepEqual(await module.mobileBoletoAvailability(fromInbox, inbox), {
+    hasDocument: false, documentUnavailableReason: "Nenhum PDF acessível foi confirmado com o código deste boleto.",
+  });
+  await setDocument(expected);
+  assert.deepEqual(await module.mobileBoletoAvailability(fromInbox, inbox), { hasDocument: true });
 });

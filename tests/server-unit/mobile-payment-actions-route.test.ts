@@ -32,6 +32,7 @@ function harness() {
     "./barcode-bank-preflight": preflight,
     "@/features/financial/payment-requests/mobile-context.server": { loadMobileLinkedExpense: async () => null, loadMobilePayeeNames: async () => new Map() },
     "@/features/financial/payment-requests/mobile-boleto.server": { loadMobileBoletoDocument: async () => null,
+      mobileBoletoAvailability: async () => ({ hasDocument: false, documentUnavailableReason: "PDF sem código correspondente" }),
       readMobileBoletoDocument: async () => null,
       checkMobileBoletoBank: async () => { state.calls.push("bank-check"); return { result: "clear", checkedAt: "2026-12-01T00:00:00Z" }; } },
     "./workspace-scope.server": { loadPaymentRequestForAction: async (id: string) => id === "p1" ? state.resource : null },

@@ -27,7 +27,16 @@ fun paymentMoney(value: Double): String = NumberFormat.getCurrencyInstance(Local
 
 private fun paymentDate(value: String?): String? = value?.takeIf { it.length >= 10 }?.let { "${it.substring(8, 10)}/${it.substring(5, 7)}/${it.substring(0, 4)}" }
 
-fun paymentTitle(item: PaymentItem): String = item.payeeName ?: item.supplier ?: item.description.ifBlank { "Pagamento" }
+fun paymentTitle(item: PaymentItem): String = item.payeeName?.takeIf { it.isNotBlank() }
+    ?: if (item.rail == "barcode") "Nome não consta no boleto" else item.description.ifBlank { "Pagamento" }
+
+fun paymentSupplierReference(item: PaymentItem): String? = item.supplier?.takeIf { it.isNotBlank() }?.let { "Fornecedor na despesa: $it" }
+
+fun paymentSupplierWarning(item: PaymentItem): String? =
+    "O CNPJ do fornecedor na despesa é diferente do CNPJ do boleto.".takeIf { item.supplierCnpjMismatch }
+
+fun paymentRegisteredPayee(item: PaymentItem): String? =
+    item.registeredPayeeName?.takeIf { it.isNotBlank() }?.let { "Nome no cadastro pelo CNPJ: $it" }
 
 /** What it is for and where: "Aluguel · Quiosque Shopping do Automóvel". */
 fun paymentSubject(item: PaymentItem): String {
@@ -62,7 +71,7 @@ fun paymentsOutstanding(items: List<PaymentItem>): Double = items.filter { it.st
 
 private fun paymentDay(): LocalDate = LocalDate.now(ZoneId.of("America/Fortaleza"))
 
-private fun paymentDocumentLabel(document: String) = if ('/' in document) "CNPJ $document" else "CPF $document"
+fun paymentDocumentLabel(document: String) = if ('/' in document) "CNPJ $document" else "CPF $document"
 
 /** null payments = not loaded yet or the read failed; an empty list is only shown after an answer. */
 data class PaymentsState(val owner: String? = null, val payments: List<PaymentItem>? = null, val truncated: Boolean = false,
@@ -70,7 +79,7 @@ data class PaymentsState(val owner: String? = null, val payments: List<PaymentIt
 /** The open payment as last read by id. [confirming] is the action awaiting the second tap. */
 data class PaymentOpen(val id: String, val item: PaymentItem? = null, val actions: List<String> = emptyList(), val confirming: String? = null,
     val version: String = "", val hasDocument: Boolean = false, val requestedOn: String? = null, val expense: LinkedPaymentExpense? = null,
-    val canAuthorizeAndSubmitBoleto: Boolean = false,
+    val canAuthorizeAndSubmitBoleto: Boolean = false, val documentUnavailableReason: String? = null,
 ) {
     val availableActions get() = if (canAuthorizeAndSubmitBoleto && actions == listOf("authorize")) {
         listOf(BOLETO_AUTHORIZE_AND_SEND)
@@ -95,15 +104,16 @@ fun paymentActionLabel(action: String) = when (action) { "authorize" -> "Autoriz
 
 /** What the person reads before the second tap: amount, payee, due date and what it really does. */
 fun paymentConfirmation(action: String, item: PaymentItem): String {
-    // The second tap names only who the payment itself names; the expense is said apart, as such.
-    val reference = if (item.payeeName != null) null else "Na despesa: ${item.supplier ?: item.description}"
-    val who = listOfNotNull(paymentMoney(item.amount), item.payeeName ?: "favorecido sem nome no boleto", item.payeeDocument, paymentDate(item.dueDate)?.let { "vence $it" }).joinToString(" · ")
+    val payee = item.payeeName?.takeIf { it.isNotBlank() }
+        ?: if (item.rail == "barcode") paymentTitle(item) else "Favorecido sem nome na solicitação"
+    val who = listOfNotNull(paymentMoney(item.amount), payee, item.payeeDocument?.let(::paymentDocumentLabel),
+        paymentDate(item.dueDate)?.let { "vence $it" }).joinToString(" · ")
     val effect = when (action) {
         "authorize" -> "Registra a autorização financeira no Coala. O envio ao banco é o passo seguinte."
         BOLETO_AUTHORIZE_AND_SEND -> "Autoriza no Coala e envia ao Inter para pagamento ou agendamento."
         else -> "Pode efetuar ou agendar o pagamento. Só há aprovação no Inter se a conta exigir dupla aprovação."
     }
-    return listOfNotNull(who, reference, effect).joinToString("\n")
+    return listOfNotNull(who, paymentRegisteredPayee(item), paymentSupplierReference(item), paymentSupplierWarning(item), effect).joinToString("\n")
 }
 
 /** The situations the list can be narrowed to, in the order a payment goes through them. */
@@ -132,7 +142,7 @@ private fun plain(value: String) = java.text.Normalizer.normalize(value, java.te
 
 /** "Valor ou favorecido": numbers look at the amount, words at who and what. */
 fun paymentMatches(item: PaymentItem, query: String): Boolean {
-    val who = plain((listOfNotNull(paymentTitle(item), item.payeeName, item.supplier, item.description, item.category, item.payeeDocument) + item.units).joinToString(" "))
+    val who = plain((listOfNotNull(paymentTitle(item), item.payeeName, item.registeredPayeeName, item.supplier, item.description, item.category, item.payeeDocument) + item.units).joinToString(" "))
     val amount = String.format(Locale.US, "%.2f", item.amount).filter { it.isDigit() }
     return plain(query).replace("r$", "").split(' ').filter { it.isNotBlank() }.all { term ->
         val digits = term.filter { it.isDigit() }
@@ -145,16 +155,14 @@ fun paymentsShown(items: List<PaymentItem>, filters: Set<String>, month: YearMon
     items.filter { item -> paymentBucket(item) in filters && paymentMatches(item, query) && paymentListDate(item).let { it == null || YearMonth.from(it) == month } }
         .sortedWith(compareBy({ paymentListDate(it) ?: LocalDate.MAX }, { paymentTitle(it) }))
 
-/** What still asks for the person in other months, so changing the month never hides it. */
-fun paymentsElsewhere(items: List<PaymentItem>, filters: Set<String>, month: YearMonth): List<Pair<YearMonth, Int>> =
-    items.filter { paymentBucket(it) in filters && paymentBucket(it) in setOf("ready", "attention", "rejected") }
-        .mapNotNull { paymentListDate(it)?.let(YearMonth::from) }.filter { it != month }
-        .groupingBy { it }.eachCount().toList().sortedBy { it.first }
-
-/** What still asks for the person but the chosen filters leave out. */
-fun paymentsFilteredOut(items: List<PaymentItem>, filters: Set<String>): List<Pair<String, Int>> =
-    listOf("ready", "attention", "rejected").filter { it !in filters }
-        .map { bucket -> bucket to items.count { paymentBucket(it) == bucket } }.filter { it.second > 0 }
+/** Compare with the final list, after applying the situation, month and search. */
+fun hiddenActionablePayments(items: List<PaymentItem>, shown: List<PaymentItem>): List<PaymentItem> {
+    val visibleIds = shown.mapTo(hashSetOf()) { it.id }
+    return items.filter { item ->
+        item.id !in visibleIds && (paymentBucket(item) in setOf("ready", "attention", "rejected")
+            || (paymentBucket(item) == "approval" && item.status == "awaiting_bank_approval"))
+    }
+}
 
 /** A boleto is only sent after Inter answered that it has nothing for that line. */
 fun paymentNeedsCheck(item: PaymentItem, action: String) = item.rail == "barcode" && action != "authorize"
@@ -189,7 +197,7 @@ fun paymentNeedsCheck(item: PaymentItem, action: String) = item.rail == "barcode
         val answer = repository.api.payment(id)
         if (opened.value?.id == id) opened.value = PaymentOpen(id, answer.payment, answer.actions,
             version = answer.version, hasDocument = answer.hasDocument, requestedOn = answer.requestedOn, expense = answer.expense,
-            canAuthorizeAndSubmitBoleto = answer.canAuthorizeAndSubmitBoleto)
+            canAuthorizeAndSubmitBoleto = answer.canAuthorizeAndSubmitBoleto, documentUnavailableReason = answer.documentUnavailableReason)
         // A payment that changed has to be asked about again.
         val checks = if (checkedVersions[id]?.let { it != answer.version } == true) mutable.value.checks - id else mutable.value.checks
         mutable.value = mutable.value.copy(payments = mutable.value.payments?.map { if (it.id == id) answer.payment else it }, checks = checks)
