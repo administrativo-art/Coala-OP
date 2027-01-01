@@ -194,3 +194,69 @@ test('RH devolve um documento na etapa do contador e o processo volta depois de 
   await expect(tabs).toBeVisible({ timeout: 60_000 });
   expect((await reference.get()).get('accountantWorkflow.formData.jobFunction')).toBe('Atendente sintético');
 });
+
+test('P5: contador salva campos separadamente e só gera com CNPJ válido e escolaridade', async ({ page }) => {
+  test.setTimeout(240_000);
+  const { assertFirestoreEmulatorSafety } = await import('../../helpers/firestore-emulator-safety.mjs');
+  assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
+  const { getApps, initializeApp } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+  const app = getApps().find(item => item.name === 'onboarding-corrections-e2e')
+    ?? initializeApp({ projectId: 'demo-coala-e2e' }, 'onboarding-corrections-e2e');
+  const ref = getFirestore(app, 'coala-rh').collection('onboardingProcesses').doc('e2e-p5-accountant-fields');
+  const now = new Date().toISOString();
+  await ref.set({
+    workspaceId: 'coala', candidateName: 'Pessoa Teste P5', employmentRelationshipType: 'clt',
+    status: 'accountant_pending', currentStage: 'accountant', createdAt: now, updatedAt: now,
+    publicFormSubmittedAt: now, expectedAdmissionDate: '2030-01-15', monthlySalary: 1800,
+    asoWorkflow: { asoDocument: { status: 'approved' } },
+    publicFormAnswers: { fullName: 'Pessoa Teste P5', cpf: '12345678909', maritalStatus: 'Solteiro(a)', ctpsNumber: '12345', ctpsSeries: '0001' },
+    documents: [],
+    accountantWorkflow: { formData: {
+      companyName: 'Empresa sintética', jobFunction: 'Atendimento', probationContract: '30 dias',
+      weeklyRest: 'Conforme escala', workSchedule: 'Escala sintética',
+    } },
+  });
+  let generationCalls = 0;
+  await page.route('**/api/hr/onboarding/e2e-p5-accountant-fields/accountant-form', async route => {
+    expect(route.request().method()).toBe('POST');
+    generationCalls++;
+    await route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n' });
+  });
+  try {
+    await page.goto('/login');
+    await page.getByLabel('E-mail').fill(E2E_USER.email);
+    await page.getByLabel('Senha').fill(E2E_USER.password);
+    await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 120_000 });
+    await page.goto('/dashboard/hr/recruitment/integration?process=e2e-p5-accountant-fields');
+    const generate = page.getByRole('button', { name: 'Gerar formulário', exact: true });
+    await expect(generate).toBeDisabled({ timeout: 60_000 });
+    const missing = page.getByText(/Confira os campos obrigatórios em Ver dados/);
+    await expect(missing).toContainText('CNPJ da empresa');
+    await expect(missing).toContainText('Escolaridade');
+
+    await page.getByRole('button', { name: 'Ver dados' }).click();
+    await page.getByRole('button', { name: /^CNPJ da empresa/ }).click();
+    const cnpj = page.getByRole('textbox', { name: 'CNPJ da empresa' });
+    await cnpj.fill('11.222.333/0001-80');
+    await expect(page.getByRole('button', { name: 'Salvar correção' })).toBeDisabled();
+    await cnpj.fill('11.222.333/0001-81');
+    await page.getByRole('button', { name: 'Salvar correção' }).click();
+    await expect.poll(async () => (await ref.get()).get('accountantWorkflow.formData.employerCnpj')).toBe('11222333000181');
+    await expect(missing).not.toContainText('CNPJ da empresa');
+    await expect(missing).toContainText('Escolaridade');
+    await expect(generate).toBeDisabled();
+    expect(generationCalls).toBe(0);
+
+    await page.getByRole('button', { name: /^Escolaridade/ }).click();
+    await page.getByRole('textbox', { name: 'Escolaridade' }).fill('Ensino médio');
+    await page.getByRole('button', { name: 'Salvar correção' }).click();
+    await expect.poll(async () => (await ref.get()).get('accountantWorkflow.formData.educationLevel')).toBe('Ensino médio');
+    await expect.poll(() => generationCalls).toBe(1);
+    await expect(generate).toBeEnabled();
+    await expect(missing).toHaveCount(0);
+  } finally {
+    await ref.delete();
+  }
+});

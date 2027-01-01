@@ -380,6 +380,136 @@ test('accountant methods enforce identity and permission before privileged files
   }
 });
 
+
+test('P5: não entrega PDF anterior após troca ou retirada do documento protegido', async () => {
+  const { getStorage } = await import('firebase-admin/storage');
+  const { adminApp } = await import('../../src/lib/firebase-admin.ts');
+  const { firebaseClientConfig } = await import('../../src/lib/firebase-client-config.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-p5-previous-protected-form');
+  const context = { params: Promise.resolve({ id: ref.id }) };
+  const path = '/api/hr/onboarding/' + ref.id + '/accountant-workflow?asset=form';
+  const uid = 'routes-p5-previous-form-accountant';
+  const token = await actor(uid, { permissions: { hr: { formalization: { accountant: { view: true }, sensitiveData: { view: true } } } } });
+  await dbAdmin.collection('users').doc(uid).update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+  const storagePath = `hr/onboarding/${ref.id}/generated/accountant-forms/synthetic.pdf`;
+  const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath);
+  const originalDocument = { id: 'identity', status: 'approved', extractedFields: { maritalStatus: 'Solteiro(a)' } };
+  try {
+    await ref.set({
+      workspaceId: 'coala', unitId: 'a',
+      publicFormAnswers: { maritalStatus: 'Casado(a)' },
+      accountantWorkflow: { latestFormId: 'synthetic', formData: { maritalStatus: 'Solteiro(a)' } },
+      documents: [originalDocument],
+    });
+    await ref.collection('generatedDocuments').doc('synthetic').set({ storagePath, fileName: 'synthetic.pdf' });
+    await file.save(Buffer.from('%PDF-1.4\nDADO-SINTETICO'));
+    const current = await accountant.GET(request('GET', path, token), context);
+    assert.equal(current.status, 200);
+    assert.equal(current.headers.get('content-type'), 'application/pdf');
+    assert.match(await current.text(), /DADO-SINTETICO/);
+
+    for (const documents of [
+      [{ id: 'replacement', status: 'approved', extractedFields: { maritalStatus: 'Divorciado(a)' } }],
+      [],
+    ]) {
+      await ref.update({ documents });
+      const stale = await accountant.GET(request('GET', path, token), context);
+      assert.equal(stale.status, 409);
+      assert.doesNotMatch(await stale.text(), /DADO-SINTETICO|Solteiro|Casado|Divorciado/);
+    }
+    await ref.update({ documents: [originalDocument], 'accountantWorkflow.latestFormRequiresRegeneration': true });
+    const obsolete = await accountant.GET(request('GET', path, token), context);
+    assert.equal(obsolete.status, 409);
+    assert.doesNotMatch(await obsolete.text(), /DADO-SINTETICO/);
+  } finally {
+    await Promise.all([
+      hrDbAdmin.recursiveDelete(ref),
+      file.delete({ ignoreNotFound: true }),
+      authAdmin.deleteUser(uid),
+      dbAdmin.collection('users').doc(uid).delete(),
+      dbAdmin.collection('profiles').doc(uid).delete(),
+    ]);
+  }
+});
+
+test('P5: geração recusa CNPJ e escolaridade ausentes mesmo com os demais campos preenchidos', async () => {
+  const form = await import('../../src/app/api/hr/onboarding/[id]/accountant-form/route.tsx');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-p5-required-fields');
+  const path = '/api/hr/onboarding/' + ref.id + '/accountant-form';
+  const context = { params: Promise.resolve({ id: ref.id }) };
+  await ref.set({
+    workspaceId: 'coala', unitId: 'a', currentStage: 'accountant', status: 'accountant_pending',
+    expectedAdmissionDate: '2027-01-04', monthlySalary: 1800,
+    asoWorkflow: { asoDocument: { status: 'approved' } },
+    publicFormAnswers: { ctpsNumber: '12345', ctpsSeries: '0001' },
+    accountantWorkflow: { formData: {
+      companyName: 'Empresa sintética', employeeName: 'Pessoa sintética', employeeCpf: '12345678909',
+      maritalStatus: 'Solteiro(a)', jobFunction: 'Atendimento', probationContract: '30 dias',
+      weeklyRest: 'Conforme escala', workSchedule: 'Escala sintética',
+    } },
+  });
+  try {
+    assert.equal((await form.POST(request('POST', path, nobody), context)).status, 403);
+    const result = await form.POST(request('POST', path, admin), context);
+    assert.equal(result.status, 409);
+    const responseText = await result.text();
+    assert.match(responseText, /CNPJ da empresa/);
+    assert.match(responseText, /Escolaridade/);
+    assert.doesNotMatch(responseText, /12345678909|Pessoa sintética/);
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 0);
+
+    const save = (formData) => accountant.PATCH(request('PATCH', '/api/hr/onboarding/' + ref.id + '/accountant-workflow', admin, {
+      action: 'set_form_data', formData,
+    }), context);
+    assert.equal((await save({ employerCnpj: '11.222.333/0001-81' })).status, 200);
+    const stillMissing = await form.POST(request('POST', path, admin), context);
+    assert.equal(stillMissing.status, 409);
+    const stillMissingText = await stillMissing.text();
+    assert.match(stillMissingText, /Escolaridade/);
+    assert.doesNotMatch(stillMissingText, /CNPJ da empresa/);
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 0);
+
+    assert.equal((await save({ educationLevel: 'Ensino médio' })).status, 200);
+    await ref.update({
+      'accountantWorkflow.formData.maritalStatus': null,
+      documents: [{ id: 'identity', status: 'approved', required: false, extractedFields: { maritalStatus: 'Solteiro(a)' } }],
+    });
+    const generated = await form.POST(request('POST', path, admin), context);
+    assert.equal(generated.status, 200);
+    assert.equal(generated.headers.get('content-type'), 'application/pdf');
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 1);
+    assert.equal((await ref.get()).data().accountantWorkflow.formData.maritalStatus, null);
+
+    await ref.update({
+      'publicFormAnswers.maritalStatus': 'Casado(a)',
+      'accountantWorkflow.formData.maritalStatus': 'Solteiro(a)',
+    });
+    for (let generation = 0; generation < 2; generation++) {
+      const regenerated = await form.POST(request('POST', path, admin), context);
+      assert.equal(regenerated.status, 200);
+      assert.equal((await ref.get()).data().accountantWorkflow.formData.maritalStatus, 'Solteiro(a)');
+    }
+    const accountantWithoutDocuments = await actor('routes-p5-accountant-without-docs', {
+      permissions: { hr: { formalization: { accountant: { manage: true }, sensitiveData: { view: true } } } },
+    });
+    await dbAdmin.collection('users').doc('routes-p5-accountant-without-docs').update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+    for (const documents of [
+      [{ id: 'new-identity', status: 'approved', required: false, extractedFields: { maritalStatus: 'Divorciado(a)' } }],
+      [],
+    ]) {
+      await ref.update({ documents });
+      const protectedForm = await form.POST(request('POST', path, accountantWithoutDocuments), context);
+      assert.equal(protectedForm.status, 409);
+      const reason = await protectedForm.text();
+      assert.match(reason, /conferência do estado civil/);
+      assert.doesNotMatch(reason, /Solteiro|Casado|Divorciado/);
+    }
+    assert.equal((await ref.collection('generatedDocuments').get()).size, 3);
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
 test('admissão interna limita lista, cursor, detalhes, documentos e alterações à unidade e ao workspace', async () => {
   const routes = {
     '': await import('../../src/app/api/hr/onboarding/[id]/route.ts'),
@@ -967,4 +1097,435 @@ test('Cadastro verifica sessão, perfil limitado, ID canônico e autoria de cate
     assert.equal(saved.get('createdBy'), 'routes-admin');
     assert.notEqual(saved.get('createdAt'), 'fake');
   } finally { await ref.delete(); await cat.delete(); }
+});
+
+test('P7: integração oculta CPF do cadastro e do formulário a quem só vê a etapa do contador', async () => {
+  const uid = 'routes-accountant-no-sensitive';
+  const token = await actor(uid, { permissions: { hr: { formalization: {
+    view: true, accountant: { view: true, manage: true }, aso: { view: true }, documents: { view: true }, onboarding: { manage: true },
+    sensitiveData: { view: false },
+  } } } });
+  await dbAdmin.collection('users').doc(uid).update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+  const list = await import('../../src/app/api/hr/onboarding/route.ts');
+  const detail = await import('../../src/app/api/hr/onboarding/[id]/route.ts');
+  const form = await import('../../src/app/api/hr/onboarding/[id]/accountant-form/route.tsx');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-legacy-cpf');
+  const path = '/api/hr/onboarding/' + ref.id;
+  const context = { params: Promise.resolve({ id: ref.id }) };
+  const saved = {
+    workspaceId: 'coala', unitId: 'a', currentStage: 'accountant', status: 'accountant_pending', createdAt: '2026-12-01',
+    candidateName: 'Pessoa Sintética', publicFormAnswers: { fullName: 'Pessoa Sintética', cpf: '11144477735' },
+    accountantWorkflow: { formData: { employeeName: 'Nome no formulário', employeeCpf: '52998224725' } },
+    asoWorkflow: { requestValidation: { candidateCpf: '11144477735' } },
+  };
+  try {
+    await ref.set(saved);
+    const detailResponse = await detail.GET(request('GET', path, token), context);
+    assert.equal(detailResponse.status, 200);
+    const fromDetail = (await detailResponse.json()).process;
+    const listResponse = await list.GET(request('GET', '/api/hr/onboarding', token), none);
+    assert.equal(listResponse.status, 200);
+    const fromList = (await listResponse.json()).processes.find((process) => process.id === ref.id);
+    for (const item of [fromDetail, fromList]) {
+      assert.ok(item);
+      assert.equal(item.publicFormAnswers.fullName, saved.publicFormAnswers.fullName);
+      assert.equal(item.accountantWorkflow.formData.employeeName, 'Nome no formulário');
+      assert.equal(Object.hasOwn(item.publicFormAnswers, 'cpf'), false);
+      assert.equal(Object.hasOwn(item.accountantWorkflow.formData, 'employeeCpf'), false);
+      assert.equal(Object.hasOwn(item.asoWorkflow.requestValidation, 'candidateCpf'), false);
+    }
+    const unrestricted = (await (await detail.GET(request('GET', path, admin), context)).json()).process;
+    assert.equal(unrestricted.publicFormAnswers.cpf, saved.publicFormAnswers.cpf);
+    assert.equal(unrestricted.accountantWorkflow.formData.employeeCpf, saved.accountantWorkflow.formData.employeeCpf);
+
+    for (const asset of ['form', 'package', 'registry']) {
+      assert.equal((await accountant.GET(request('GET', path + '/accountant-workflow?asset=' + asset, token), context)).status, 403, asset);
+    }
+    assert.equal((await form.POST(request('POST', path + '/accountant-form', token), context)).status, 403);
+    assert.equal((await accountant.PATCH(request('PATCH', path + '/accountant-workflow', token,
+      { action: 'set_form_data', formData: { employeeCpf: '52998224725' } }), context)).status, 403);
+    assert.deepEqual((await ref.get()).data(), saved);
+  } finally {
+    await Promise.all([hrDbAdmin.recursiveDelete(ref), authAdmin.deleteUser(uid),
+      dbAdmin.collection('users').doc(uid).delete(), dbAdmin.collection('profiles').doc(uid).delete()]);
+  }
+});
+
+for (const status of ['cancelled', 'completed']) {
+  test(`P6: correções da etapa não gravam em integração ${status}`, async () => {
+    const form = await import('../../src/app/api/hr/onboarding/[id]/accountant-form/route.tsx');
+    const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-terminal-' + status);
+    const path = '/api/hr/onboarding/' + ref.id;
+    const context = { params: Promise.resolve({ id: ref.id }) };
+    const original = {
+      workspaceId: 'coala', unitId: 'a', currentStage: 'accountant', status, monthlySalary: 2000,
+      publicFormAnswers: { fullName: 'Pessoa Sintética' },
+      accountantWorkflow: { latestFormId: 'fixture-form', formData: {}, formValidation: { documentId: 'fixture-form' },
+        registryDocument: { storagePath: 'synthetic-registry.pdf', status: 'received' } },
+    };
+    const generated = ref.collection('generatedDocuments').doc('fixture-form');
+    await ref.set(original);
+    await generated.set({ validationStatus: 'pending' });
+    try {
+      for (const body of [
+        { action: 'set_monthly_salary', monthlySalary: 2100 },
+        { action: 'set_form_data', formData: { employeeName: 'Outro Nome Sintético' } },
+        { action: 'validate_form' },
+        { action: 'confirm_documents', selectedDocumentIds: [] },
+        { action: 'review_registry', decision: 'rejected', reason: 'Revisão sintética' },
+      ]) {
+        const response = await accountant.PATCH(request('PATCH', path + '/accountant-workflow', admin, body), context);
+        assert.equal(response.status, 409, body.action);
+        assert.deepEqual((await ref.get()).data(), original, body.action);
+        assert.equal((await ref.collection('accountantEvents').get()).empty, true, body.action);
+      }
+      assert.equal((await form.POST(request('POST', path + '/accountant-form', admin), context)).status, 409);
+      assert.equal((await accountant.POST(request('POST', path + '/accountant-workflow', admin, {}), context)).status, 409);
+      const detail = await import('../../src/app/api/hr/onboarding/[id]/route.ts');
+      assert.equal((await detail.PATCH(request('PATCH', path, admin, {
+        action: 'update_expected_admission_date', expectedAdmissionDate: '2099-01-01',
+      }), context)).status, 409);
+      assert.equal((await detail.PATCH(request('PATCH', path, admin, {
+        action: 'return_accountant_document', documentId: 'sintetico', reason: 'Sintético',
+      }), context)).status, 409);
+      assert.deepEqual((await ref.get()).data(), original);
+      assert.equal((await generated.get()).get('validationStatus'), 'pending');
+    } finally {
+      await hrDbAdmin.recursiveDelete(ref);
+    }
+  });
+}
+
+test('P6: corridas ao salvar a mesma remuneração geram um único evento', async () => {
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-salary-concurrency');
+  const path = '/api/hr/onboarding/' + ref.id + '/accountant-workflow';
+  const context = { params: Promise.resolve({ id: ref.id }) };
+  await ref.set({ workspaceId: 'coala', unitId: 'a', currentStage: 'accountant', status: 'accountant_pending',
+    monthlySalary: 2000, accountantWorkflow: { formData: { monthlySalary: 2000 } } });
+  try {
+    const edit = () => accountant.PATCH(request('PATCH', path, admin,
+      { action: 'set_monthly_salary', monthlySalary: 2100 }), context);
+    const responses = await Promise.all([edit(), edit()]);
+    assert.ok(responses.some((result) => result.status === 200));
+    assert.ok(responses.every((result) => result.status === 200 || result.status === 409));
+    const saved = (await ref.get()).data();
+    assert.equal(saved.monthlySalary, 2100);
+    assert.equal(saved.accountantWorkflow.formData.monthlySalary, 2100);
+    assert.equal((await ref.collection('accountantEvents').get()).size, 1);
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
+test('P6: o encerramento entre a leitura e a gravação prevalece sobre a correção', async () => {
+  const { saveAccountantCorrection } = await import('../../src/features/hr/accountant/correction-guard.server.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-closed-during-correction');
+  await ref.set({ workspaceId: 'coala', status: 'accountant_pending', monthlySalary: 2000 });
+  try {
+    const initial = await ref.get();
+    await ref.update({ status: 'completed' });
+    await assert.rejects(saveAccountantCorrection(initial, (tx) => {
+      tx.update(ref, { monthlySalary: 2100 });
+      tx.set(ref.collection('accountantEvents').doc('unexpected'), { type: 'ACCOUNTANT_REMUNERATION_UPDATED' });
+    }), { code: 'ACCOUNTANT_PROCESS_CLOSED' });
+    assert.equal((await ref.get()).get('status'), 'completed');
+    assert.equal((await ref.get()).get('monthlySalary'), 2000);
+    assert.equal((await ref.collection('accountantEvents').get()).empty, true);
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
+test('P7: o resumo do ASO omite a cópia do CPF sem permissão explícita', async () => {
+  const uid = 'routes-aso-no-cpf';
+  const token = await actor(uid, { permissions: { hr: { formalization: { view: true, sensitiveData: { view: false } } } } });
+  await dbAdmin.collection('users').doc(uid).update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+  const route = await import('../../src/app/api/hr/onboarding/[id]/aso-workflow/route.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-aso-no-cpf');
+  await ref.set({ workspaceId: 'coala', unitId: 'a', asoWorkflow: {
+    requestValidation: { candidateName: 'Pessoa Sintética', candidateCpf: '11144477735' },
+  } });
+  try {
+    for (const query of ['', '?view=workflow']) {
+      const response = await route.GET(request('GET', '/api/hr/onboarding/' + ref.id + '/aso-workflow' + query, token),
+        { params: Promise.resolve({ id: ref.id }) });
+      assert.equal(response.status, 200);
+      const { requestValidation } = (await response.json()).workflow;
+      assert.equal(requestValidation.candidateName, 'Pessoa Sintética');
+      assert.equal(Object.hasOwn(requestValidation, 'candidateCpf'), false);
+    }
+  } finally {
+    await Promise.all([hrDbAdmin.recursiveDelete(ref), authAdmin.deleteUser(uid),
+      dbAdmin.collection('users').doc(uid).delete(), dbAdmin.collection('profiles').doc(uid).delete()]);
+  }
+});
+
+test('P6: o link da contabilidade ainda válido não recebe ficha em integração encerrada', async () => {
+  const { hashAccountantToken } = await import('../../src/features/hr/accountant/workflow.ts');
+  const route = await import('../../src/app/api/hr/accountant/[token]/route.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-legacy-link');
+  const token = 'test-only-accountant-link-terminated';
+  const saved = { workspaceId: 'coala', status: 'completed', accountantTokenHash: hashAccountantToken(token),
+    accountantTokenExpiresAt: '2099-01-01T00:00:00.000Z' };
+  await ref.set(saved);
+  try {
+    const response = await route.POST(new NextRequest('http://localhost/api/hr/accountant/' + token,
+      { method: 'POST', body: new FormData() }), { params: Promise.resolve({ token }) });
+    assert.equal(response.status, 409);
+    assert.deepEqual((await ref.get()).data(), saved);
+    for (const nested of ['accountantRegistryVersions', 'accountantEvents']) {
+      assert.equal((await ref.collection(nested).get()).empty, true);
+    }
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
+test('P6: um envio reservado impede encerrar a integração antes de terminar', async () => {
+  const detail = await import('../../src/app/api/hr/onboarding/[id]/route.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-cancel-during-send');
+  const saved = { workspaceId: 'coala', unitId: 'a', status: 'accountant_pending', currentStage: 'accountant',
+    accountantWorkflow: { emailSending: { formId: 'synthetic-form', at: new Date().toISOString() } } };
+  await ref.set(saved);
+  try {
+    const response = await detail.PATCH(request('PATCH', '/api/hr/onboarding/' + ref.id, admin,
+      { action: 'cancel', reason: 'Motivo de encerramento sintético' }), { params: Promise.resolve({ id: ref.id }) });
+    assert.equal(response.status, 409);
+    assert.deepEqual((await ref.get()).data(), saved);
+    assert.equal((await ref.collection('audit').get()).empty, true);
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
+test('P6: o resultado do envio não reabre uma integração encerrada', async () => {
+  const { saveAccountantSendResult } = await import('../../src/features/hr/accountant/correction-guard.server.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-terminal-email-result');
+  const event = ref.collection('accountantEvents').doc('synthetic-send');
+  await ref.set({ status: 'cancelled', accountantWorkflow: { emailSending: { id: 'synthetic-lease' } } });
+  try {
+    await assert.rejects(saveAccountantSendResult(ref, 'synthetic-lease', (tx) => {
+      tx.update(ref, { accountantTokenHash: 'do-not-reopen' });
+      tx.set(event, { type: 'ACCOUNTANT_EMAIL_SENT' });
+    }), { code: 'ACCOUNTANT_PROCESS_CLOSED' });
+    assert.equal((await ref.get()).get('accountantTokenHash'), undefined);
+    assert.equal((await event.get()).exists, false);
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
+test('P6: uma falha transitória na remoção do arquivo de correção recusada é recuperada', async () => {
+  const { assertAccountantProcessOpen, discardRejectedAccountantFile } = await import('../../src/features/hr/accountant/correction-guard.server.ts');
+  let error;
+  try {
+    assertAccountantProcessOpen('completed');
+  } catch (conflict) {
+    error = conflict;
+  }
+  let attempts = 0;
+  let stored = true;
+  await discardRejectedAccountantFile({ delete: async ({ ignoreNotFound }) => {
+    assert.equal(ignoreNotFound, true);
+    attempts++;
+    if (attempts === 1) throw new Error('synthetic transient failure');
+    stored = false;
+  } }, error);
+  assert.equal(attempts, 2);
+  assert.equal(stored, false);
+});
+
+test('P6: falha persistente de remoção deixa o PDF recusado no manifesto de limpeza', async () => {
+  const { saveAccountantFileCorrection } = await import('../../src/features/hr/accountant/correction-guard.server.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-pdf-cleanup');
+  await ref.set({ status: 'accountant_pending' });
+  let attempts = 0;
+  const path = 'hr/onboarding/' + ref.id + '/generated/accountant-forms/synthetic.pdf';
+  const artifact = { name: path, getMetadata: async () => [{ generation: '42' }],
+    bucket: { file: (name, { generation }) => {
+      assert.equal(name, path);
+      assert.equal(generation, 42);
+      return { delete: async () => { attempts++; throw new Error('synthetic persistent failure'); } };
+    } } };
+  try {
+    const initial = await ref.get();
+    await assert.rejects(saveAccountantFileCorrection(initial, artifact, 'accountant_form', async () => {
+      const files = await ref.collection('documentFiles').get();
+      assert.equal(files.size, 1);
+      assert.equal(files.docs[0].get('status'), 'uploading');
+      await ref.update({ status: 'completed' });
+    }, (tx) => {
+      tx.update(ref, { 'accountantWorkflow.latestFormId': 'must-not-persist' });
+    }), { code: 'ACCOUNTANT_PROCESS_CLOSED' });
+    assert.equal(attempts, 2);
+    assert.equal((await ref.get()).get('accountantWorkflow.latestFormId'), undefined);
+    const files = await ref.collection('documentFiles').get();
+    assert.equal(files.size, 1);
+    assert.equal(files.docs[0].get('path'), path);
+    assert.equal(files.docs[0].get('status'), 'uploading');
+    assert.equal(files.docs[0].get('cleanupPending'), true);
+  } finally {
+    await hrDbAdmin.recursiveDelete(ref);
+  }
+});
+
+test('P6: a reserva não inicia chamada ao provedor perto do vencimento', async () => {
+  const { accountantSendHasTime } = await import('../../src/features/hr/accountant/send-reservation.ts');
+  const start = '2027-01-01T15:00:00.000Z';
+  assert.equal(accountantSendHasTime(start, Date.parse(start)), true);
+  assert.equal(accountantSendHasTime(start, Date.parse(start) + 9 * 60_000), true);
+  assert.equal(accountantSendHasTime(start, Date.parse(start) + 9 * 60_000 + 40_000), false);
+  assert.equal(accountantSendHasTime(start, Date.parse(start) + 10 * 60_000), false);
+});
+
+test('P6: concluir aguarda upload ativo e só recupera o PDF interno já recusado', async () => {
+  assert.ok(process.env.FIREBASE_STORAGE_EMULATOR_HOST?.startsWith('127.0.0.1:'));
+  const { adminApp } = await import('../../src/lib/firebase-admin.ts');
+  const { firebaseClientConfig } = await import('../../src/lib/firebase-client-config.ts');
+  const { getStorage } = await import('firebase-admin/storage');
+  const { onboardingObjectKey } = await import('../../src/lib/hr/onboarding-upload-scope.server.ts');
+  const detail = await import('../../src/app/api/hr/onboarding/[id]/route.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-finalize-pending-file');
+  const call = () => detail.PATCH(request('PATCH', '/api/hr/onboarding/' + ref.id, admin, { action: 'complete' }),
+    { params: Promise.resolve({ id: ref.id }) });
+  const prefix = 'hr/onboarding/' + ref.id + '/generated/accountant-forms/';
+  const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(prefix + '11111111-1111-4111-8111-111111111111.pdf');
+  const kept = file.bucket.file(prefix + '22222222-2222-4222-8222-222222222222.pdf');
+  const manifest = ref.collection('documentFiles').doc(onboardingObjectKey(file.name));
+  await ref.set({ workspaceId: 'coala', unitId: 'a', currentStage: 'integration', status: 'integration_pending',
+    collaboratorUserId: 'synthetic-collaborator', accessProvisioning: { status: 'completed', email: { status: 'delivered' } },
+    firstAccess: { status: 'used' }, integrationAlerts: [{ id: 'bizneo_id', status: 'resolved' }, { id: 'pdv_id', status: 'resolved' }] });
+  try {
+    await file.save(Buffer.from('synthetic rejected PDF'), { resumable: false });
+    await kept.save(Buffer.from('synthetic approved PDF'), { resumable: false });
+    const [metadata] = await file.getMetadata();
+    await manifest.set({ path: file.name, onboardingId: ref.id, slotId: 'accountant_form', status: 'uploading', generation: String(metadata.generation) });
+    assert.equal((await call()).status, 409);
+    assert.equal((await ref.get()).get('status'), 'integration_pending');
+    assert.equal((await file.exists())[0], true);
+
+    await manifest.update({ cleanupPending: true });
+    assert.equal((await call()).status, 200);
+    assert.equal((await manifest.get()).get('status'), 'purged');
+    assert.equal((await file.exists())[0], false);
+    assert.equal((await kept.exists())[0], true);
+    assert.equal((await ref.get()).get('status'), 'completed');
+  } finally {
+    await Promise.all([file.delete({ ignoreNotFound: true }), kept.delete({ ignoreNotFound: true }), hrDbAdmin.recursiveDelete(ref)]);
+  }
+});
+
+for (const late of [false, true]) {
+test(`P15: prazo libera conclusão e mantém privado o upload ${late ? 'concluído com atraso' : 'interrompido antes da geração'}`, async () => {
+  assert.ok(process.env.FIREBASE_STORAGE_EMULATOR_HOST?.startsWith('127.0.0.1:'));
+  const { Timestamp } = await import('firebase-admin/firestore');
+  const { adminApp } = await import('../../src/lib/firebase-admin.ts');
+  const { firebaseClientConfig } = await import('../../src/lib/firebase-client-config.ts');
+  const { getStorage } = await import('firebase-admin/storage');
+  const { onboardingObjectKey } = await import('../../src/lib/hr/onboarding-upload-scope.server.ts');
+  const { saveAccountantFileCorrection } = await import('../../src/features/hr/accountant/correction-guard.server.ts');
+  const detail = await import('../../src/app/api/hr/onboarding/[id]/route.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-interrupted-upload');
+  const call = () => detail.PATCH(request('PATCH', '/api/hr/onboarding/' + ref.id, admin, { action: 'complete' }),
+    { params: Promise.resolve({ id: ref.id }) });
+  const path = `hr/onboarding/${ref.id}/generated/accountant-forms/33333333-3333-4333-8333-333333333333.pdf`;
+  const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(path);
+  const manifest = ref.collection('documentFiles').doc(onboardingObjectKey(path));
+  const bytes = Buffer.from('arquivo de controle sem geração conferida');
+  let finishMetadataRead;
+  let reachMetadataRead;
+  const metadataStarted = new Promise(resolve => { reachMetadataRead = resolve; });
+  const finishMetadata = new Promise(resolve => { finishMetadataRead = resolve; });
+  const interruptedFile = { name: path, bucket: file.bucket, getMetadata: async () => {
+    reachMetadataRead();
+    if (!late) throw new Error('synthetic transport interruption');
+    await finishMetadata;
+    return file.getMetadata();
+  } };
+  await ref.set({ workspaceId: 'coala', unitId: 'a', currentStage: 'integration', status: 'integration_pending',
+    collaboratorUserId: 'synthetic-collaborator', accessProvisioning: { status: 'completed', email: { status: 'delivered' } },
+    firstAccess: { status: 'used' }, integrationAlerts: [{ id: 'bizneo_id', status: 'resolved' }, { id: 'pdv_id', status: 'resolved' }] });
+  try {
+    const attempted = assert.rejects(saveAccountantFileCorrection(await ref.get(), interruptedFile, 'accountant_form',
+      () => file.save(bytes, { resumable: false }), tx => tx.update(ref, { 'accountantWorkflow.latestFormId': 'never-linked' })),
+    late ? { code: 'ACCOUNTANT_PROCESS_CLOSED' } : /synthetic transport interruption/);
+    if (late) await Promise.race([metadataStarted, attempted]);
+    else await attempted;
+    assert.equal((await call()).status, 409);
+    assert.equal((await manifest.get()).get('generation'), undefined);
+    await manifest.update({ createdAt: Timestamp.fromMillis(Date.now() - 11 * 60_000) });
+
+    const completed = await call();
+    assert.equal(completed.status, 200, JSON.stringify(await payload(completed)));
+    finishMetadataRead();
+    await attempted;
+    assert.equal((await ref.get()).get('status'), 'completed');
+    assert.equal((await ref.get()).get('accountantWorkflow.latestFormId'), undefined);
+    const expired = await manifest.get();
+    assert.equal(expired.get('status'), 'quarantined');
+    assert.equal(expired.get('generation'), undefined);
+    assert.deepEqual((await file.download())[0], bytes);
+  } finally {
+    finishMetadataRead();
+    await Promise.all([file.delete({ ignoreNotFound: true }), hrDbAdmin.recursiveDelete(ref)]);
+  }
+});
+}
+
+test('P15: Acervo só lista e entrega ficha do contador cuja versão foi gravada', async () => {
+  assert.ok(process.env.FIREBASE_STORAGE_EMULATOR_HOST?.startsWith('127.0.0.1:'));
+  const { createHash } = await import('node:crypto');
+  const { getStorage } = await import('firebase-admin/storage');
+  const { adminApp } = await import('../../src/lib/firebase-admin.ts');
+  const { firebaseClientConfig } = await import('../../src/lib/firebase-client-config.ts');
+  const { onboardingObjectKey } = await import('../../src/lib/hr/onboarding-upload-scope.server.ts');
+  const { defaultAdminPermissions } = await import('../../src/types/index.ts');
+  const { admissionArchivePage, readAdmissionArchiveFile } = await import('../../src/features/documents/central/admission-archive.server.ts');
+  const ref = hrDbAdmin.collection('onboardingProcesses').doc('routes-accountant-quarantined-registry');
+  const signature = hrDbAdmin.collection('hrSignatureRequests').doc('signature_bundle_' + ref.id);
+  const packageRef = hrDbAdmin.collection('employeeDocuments').doc('routes-accountant-quarantined-package');
+  const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
+  const bytes = Buffer.from('%PDF-ficha sintética');
+  const hashSha256 = createHash('sha256').update(bytes).digest('hex');
+  const prefix = `hr/onboarding/${ref.id}/accountant/registry/`;
+  const [quarantined, stored, legacy] = ['1', '2', '3'].map(id => id.repeat(8) + '-1111-4111-8111-111111111111');
+  const access = { workspace_id: 'coala', isDefaultAdmin: true, permissions: defaultAdminPermissions,
+    userDoc: { id: 'routes-admin' }, decoded: { uid: 'routes-admin' } };
+  const cursor = Buffer.from(JSON.stringify({ v: 1, parent: ref.id, family: 'registry', id: '' })).toString('base64url');
+  try {
+    await ref.set({ workspaceId: 'coala', unitId: 'a', currentStage: 'done', status: 'completed', completedAt: '2027-01-01T00:00:00Z' });
+    const signedStoragePath = 'synthetic/signed-package.pdf';
+    await signature.set({ onboardingId: ref.id, status: 'signed', archivedDocumentId: packageRef.id, signedStoragePath, signedHash: hashSha256 });
+    await packageRef.set({ documentTypeCode: 'ADMISSION_PACKAGE', sourceOnboardingId: ref.id, signatureRequestId: signature.id,
+      signatureStatus: 'signed', storagePath: signedStoragePath, contentHash: hashSha256 });
+    for (const versionId of [quarantined, stored, legacy]) {
+      const file = bucket.file(prefix + versionId + '.pdf');
+      await file.save(bytes, { resumable: false, metadata: {
+        contentType: 'application/pdf', metadata: { onboardingId: ref.id, versionId, hashSha256 },
+      } });
+      const [metadata] = await file.getMetadata();
+      if (versionId !== legacy) await ref.collection('documentFiles').doc(onboardingObjectKey(file.name)).set({
+        onboardingId: ref.id, path: file.name, status: versionId === quarantined ? 'quarantined' : 'stored',
+        ...(versionId === stored ? { generation: String(metadata.generation) } : {}),
+      });
+      if (versionId !== quarantined) await ref.collection('accountantRegistryVersions').doc(versionId).set({
+        versionId, storagePath: file.name, hashSha256,
+      });
+    }
+
+    const page = await admissionArchivePage(access, 10, cursor, ref.id);
+    assert.deepEqual(page.items.map(item => item.id), [`registry:${stored}.pdf`, `registry:${legacy}.pdf`]);
+    await assert.rejects(readAdmissionArchiveFile(access, `registry:${quarantined}.pdf`, ref.id), { code: 'ADMISSION_ARCHIVE_NOT_FOUND' });
+    assert.deepEqual((await readAdmissionArchiveFile(access, `registry:${stored}.pdf`, ref.id)).bytes, bytes);
+    assert.deepEqual((await readAdmissionArchiveFile(access, `registry:${legacy}.pdf`, ref.id)).bytes, bytes);
+    const permissions = structuredClone(defaultAdminPermissions);
+    permissions.hr.formalization.sensitiveData.view = false;
+    const withoutCpf = { ...access, permissions, isDefaultAdmin: false, userDoc: { ...access.userDoc, unitAccessScope: 'all' } };
+    assert.deepEqual((await admissionArchivePage(withoutCpf, 10, cursor, ref.id)).items, []);
+    await assert.rejects(readAdmissionArchiveFile(withoutCpf, `registry:${stored}.pdf`, ref.id), { code: 'ADMISSION_ARCHIVE_NOT_FOUND' });
+    assert.equal((await bucket.file(prefix + quarantined + '.pdf').exists())[0], true);
+  } finally {
+    await Promise.all([hrDbAdmin.recursiveDelete(ref), signature.delete(), packageRef.delete(),
+      ...[quarantined, stored, legacy].map(id => bucket.file(prefix + id + '.pdf').delete({ ignoreNotFound: true }))]);
+  }
 });

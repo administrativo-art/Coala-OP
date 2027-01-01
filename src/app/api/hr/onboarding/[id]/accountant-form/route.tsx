@@ -1,7 +1,4 @@
-import { AppError } from '@/lib/observability';
 import { secureRoute } from '@/lib/security/secure-route.server';
-import { onboardingFieldCorrectionsPending } from "@/lib/hr/onboarding-field-corrections";
-import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
 import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
 import { createHash, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -14,16 +11,18 @@ import {
   FAMILY_SALARY_LIMIT_2026,
   FAMILY_SALARY_QUOTA_2026,
 } from '@/features/hr/accountant/dependent-analysis';
+import { assertAccountantProcessOpen, assertAccountantSensitiveAccess, saveAccountantFileCorrection } from '@/features/hr/accountant/correction-guard.server';
 import { releaseCopiedAnswers } from '@/features/hr/accountant/person-data';
-import { missingAccountantPrerequisites } from '@/features/hr/accountant/workflow';
+import { accountantGenerationBlockers } from '@/features/hr/accountant/workflow';
 import {
   resolveConfiguredMonthlySalary,
   salaryBaseFunctionId,
 } from '@/features/hr/compensation/job-function-salary';
 import { applyCoalaLetterheadToPdf } from '@/features/hr/documents/letterhead-pdf.server';
-import { maritalStatusIsInformed } from '@/features/hr/onboarding/marital-status';
+import { accountantMaritalStatusUsesDocument, missingAccountantGenerationFields, resolveAccountantFormText } from '@/features/hr/accountant/reviewed-form-data';
 import { adminApp } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
+import { hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { applyOnboardingSignatureMode, normalizeOnboardingStages } from '@/lib/recruitment-onboarding';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
@@ -38,37 +37,15 @@ function dateBr(value: string) { const [year, month, day] = value.slice(0, 10).s
 function currency(value: number | null) { return value == null ? 'Não informado' : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value); }
 function numeric(value: unknown) { const number = typeof value === 'number' ? value : Number(value); return Number.isFinite(number) && number > 0 ? number : null; }
 function safeFilePart(value: string) { return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || 'colaborador'; }
-function probationContractLabel(onboarding: Record<string, unknown>) {
-  const probation = record(onboarding.probationV2);
-  const config = record(probation.config);
-  const schedule = record(probation.schedule);
-  const firstPeriod = record(schedule.firstPeriod);
-  const secondPeriod = record(schedule.secondPeriod);
-  const first = numeric(config.firstPeriodDays) ?? numeric(firstPeriod.days);
-  const second = numeric(config.secondPeriodDays) ?? numeric(secondPeriod.days);
-  if (first != null && second != null) return `${first} dias + ${second} dias`;
-  if (first != null) return `${first} dias`;
-  return 'Não informado';
-}
-
-function extractedText(documents: OnboardingDocument[], key: string) {
-  for (const document of documents) {
-    if (document.status !== 'approved') continue;
-    const value = record(document.extractedFields)[key];
-    if (typeof value === 'string' && value.trim()) return value.trim();
-  }
-  return '';
-}
-
 export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST', 'accountant.manage'), async ({ security: { actor: access, resource: snapshot } }) => {
   const id = snapshot.id;
   const processRef = snapshot.ref;
   const onboarding = snapshot.data() ?? {};
+  assertAccountantProcessOpen(onboarding.status);
+  assertAccountantSensitiveAccess(access);
   const documents = Array.isArray(onboarding.documents) ? onboarding.documents as OnboardingDocument[] : [];
-  const aso = record(record(onboarding.asoWorkflow).asoDocument);
-  const missing = missingAccountantPrerequisites({ documents, asoApproved: text(aso.status) === 'approved', publicFormAnswers: onboarding.publicFormAnswers, ctpsMissing: onboardingCtpsBlocksAdvance(onboarding), fieldCorrectionsPending: onboardingFieldCorrectionsPending(onboarding) });
+  const missing = accountantGenerationBlockers(onboarding, hasFormalizationPermission(access.permissions, 'documents.view', access.isDefaultAdmin));
   if (missing.length) return NextResponse.json({ error: `A etapa do contador ainda não pode começar. Falta: ${missing.join('; ')}.` }, { status: 409 });
-  if (!text(onboarding.expectedAdmissionDate, 10)) return NextResponse.json({ error: 'Revise e informe a data de admissão antes de gerar o formulário.' }, { status: 409 });
 
   const [roleSnapshot, functionSnapshot] = await Promise.all([
     text(onboarding.jobRoleId) ? hrDbAdmin.collection('jobRoles').doc(text(onboarding.jobRoleId)).get() : Promise.resolve(null),
@@ -89,42 +66,18 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
     jobRole: role,
     baseFunction: baseFunctionSnapshot?.data(),
   });
-  if (monthlySalary == null) {
-    return NextResponse.json({ error: 'Informe a remuneração mensal antes de gerar o formulário da contabilidade.' }, { status: 409 });
+  const reviewedFormData = resolveAccountantFormText(onboarding, { jobFunction, role });
+  const missingFields = missingAccountantGenerationFields({
+    form: reviewedFormData,
+    admissionDate: onboarding.expectedAdmissionDate,
+    salaryReady: monthlySalary !== null,
+  });
+  if (missingFields.length || monthlySalary == null) {
+    const salaryHint = monthlySalary == null ? ' Informe a remuneração mensal antes de gerar o formulário da contabilidade.' : '';
+    return NextResponse.json({ error: `Confira os campos obrigatórios: ${missingFields.join(', ')}.${salaryHint}` }, { status: 409 });
   }
   const analysis = buildAccountantDependentAnalysis({ answers, documents, monthlySalary });
-  const reviewedFormData = {
-    companyName: text(previousFormData.companyName, 180)
-      || text(onboarding.employerUnitName, 180)
-      || text(onboarding.unitName, 180)
-      || 'Empresa não informada',
-    employerCnpj: CnpjValidator.clean(
-      text(previousFormData.employerCnpj, 30) || text(onboarding.employerCnpj, 30),
-    ),
-    employeeName: text(previousFormData.employeeName, 180)
-      || text(answers.fullName, 180)
-      || text(onboarding.candidateName, 180),
-    maritalStatus: (maritalStatusIsInformed(previousFormData.maritalStatus) ? text(previousFormData.maritalStatus, 80) : '')
-      || text(answers.maritalStatus, 80)
-      || extractedText(documents, 'maritalStatus')
-      || 'Não informado',
-    employeeCpf: text(previousFormData.employeeCpf, 30) || text(answers.cpf, 30) || 'Não informado',
-    educationLevel: text(previousFormData.educationLevel, 120) || text(answers.educationLevel, 120) || 'Não informado',
-    jobFunction: text(previousFormData.jobFunction, 180)
-      || text(onboarding.functionName, 180)
-      || text(onboarding.jobRoleName, 180)
-      || 'Não informada',
-    probationContract: text(previousFormData.probationContract, 120) || probationContractLabel(onboarding),
-    weeklyRest: text(previousFormData.weeklyRest, 120) || text(onboarding.weeklyRest, 120) || 'Conforme escala',
-    workSchedule: text(previousFormData.workSchedule, 400)
-      || text(jobFunction.workSchedule, 400)
-      || text(role.workSchedule, 400)
-      || text(onboarding.shiftDefinitionName, 180)
-      || 'Não informada',
-  };
-  if (!maritalStatusIsInformed(reviewedFormData.maritalStatus)) {
-    return NextResponse.json({ error: 'Confirme o estado civil na revisão dos campos antes de gerar o formulário.' }, { status: 409 });
-  }
+  reviewedFormData.employerCnpj = CnpjValidator.clean(reviewedFormData.employerCnpj);
   const employeeName = reviewedFormData.employeeName;
   const pdf = await renderToBuffer(AccountantAdmissionFormPdf({ data: {
     companyName: reviewedFormData.companyName,
@@ -148,21 +101,25 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   const generatedId = randomUUID(); const now = new Date().toISOString();
   const fileName = `formulario-admissao-contabilidade-${safeFilePart(employeeName)}.pdf`;
   const storagePath = `hr/onboarding/${id}/generated/accountant-forms/${generatedId}.pdf`;
-  await getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath).save(buffer, { resumable: false, metadata: { contentType: 'application/pdf', cacheControl: 'private, max-age=0, no-store', metadata: { onboardingId: id, generatedId, hashSha256 } } });
+  const file = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath);
   const generated = { id: generatedId, kind: 'accountant_admission_form', templateVersion: '2.0', mimeType: 'application/pdf', fileName, storagePath, hashSha256, generatedAt: now, generatedBy: access.decoded.uid, generatedByEmail: access.decoded.email ?? null };
-  // Se o processo mudou enquanto o PDF era montado (devolução de documento, por exemplo), nada é gravado.
-  await hrDbAdmin.runTransaction(async (tx) => {
-    const current = await tx.get(processRef);
-    if (!current.updateTime || !snapshot.updateTime?.isEqual(current.updateTime)) {
-      throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela e gere o formulário de novo.' });
-    }
+  const formData = releaseCopiedAnswers({ ...previousFormData, ...reviewedFormData, monthlySalary }, answers);
+  const keepReviewedMaritalStatus = text(previousFormData.maritalStatus, 80) === reviewedFormData.maritalStatus;
+  if (!keepReviewedMaritalStatus && accountantMaritalStatusUsesDocument(onboarding, reviewedFormData.maritalStatus)) {
+    formData.maritalStatus = null;
+  }
+  await saveAccountantFileCorrection(snapshot, file, 'accountant_form', () => file.save(buffer, {
+    resumable: false,
+    timeout: 60_000,
+    metadata: { contentType: 'application/pdf', cacheControl: 'private, max-age=0, no-store', metadata: { onboardingId: id, generatedId, hashSha256 } },
+  }), (tx) => {
     tx.set(processRef.collection('generatedDocuments').doc(generatedId), generated);
     tx.set(processRef, {
       stages: applyOnboardingSignatureMode(normalizeOnboardingStages(onboarding.stages), onboarding.generateSignatureDocuments === true),
       currentStage: 'accountant',
       ...(onboarding.currentStage === 'accountant' ? {} : { currentStageStartedAt: now }),
       status: 'accountant_pending',
-      accountantWorkflow: { ...previousWorkflow, status: 'form_generated', latestFormId: generatedId, latestFormHashSha256: hashSha256, latestFormGeneratedAt: now, latestFormRequiresRegeneration: false, latestFormStaleReasons: [], latestFormInvalidatedAt: null, formValidation: null, formData: releaseCopiedAnswers({ ...previousFormData, ...reviewedFormData, monthlySalary }, answers), updatedAt: now }, updatedAt: now,
+      accountantWorkflow: { ...previousWorkflow, status: 'form_generated', latestFormId: generatedId, latestFormHashSha256: hashSha256, latestFormGeneratedAt: now, latestFormRequiresRegeneration: false, latestFormStaleReasons: [], latestFormInvalidatedAt: null, formValidation: null, formData, updatedAt: now }, updatedAt: now,
     }, { merge: true });
     tx.set(processRef.collection('accountantEvents').doc(randomUUID()), { type: 'ACCOUNTANT_FORM_GENERATED', at: now, actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, documentId: generatedId, hashSha256 });
   });

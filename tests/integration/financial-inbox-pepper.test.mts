@@ -499,6 +499,28 @@ try {
         assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
         assert.equal((await currentObligation.get()).exists, false);
         assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
+        const [approvedRule] = pepperRulesSchema.parse((await settings.get()).get("pepperPreparationRules"));
+        const fingerprint = pepperRuleFingerprint(approvedRule);
+        const approval = settings.collection("events").doc(`pepper-approval_${fingerprint}`);
+        const firstProof = await approval.get();
+        assert.ok(firstProof.exists);
+        await settings.update({ pepperPreparationRules: [] });
+        assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
+        assert.equal((await approval.get()).get("at"), firstProof.get("at"));
+        assert.equal((await settings.collection("events").where("ruleFingerprint", "==", fingerprint).get()).size, 1);
+
+        const legacyApproval = settings.collection("events").doc();
+        const originalTimestamp = `${today}T00:00:00.000Z`;
+        const legacySetup = financialDbAdmin.batch();
+        legacySetup.delete(approval);
+        legacySetup.create(legacyApproval, { ...firstProof.data(), at: originalTimestamp });
+        legacySetup.delete(financialDbAdmin.collection("integrationState").doc(`pepper-rule-versions_${workspaceId}`)
+          .collection("versions").doc(fingerprint));
+        legacySetup.update(settings, { pepperPreparationRules: [] });
+        await legacySetup.commit();
+        assert.deepEqual(await approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), result);
+        const proofs = await settings.collection("events").where("ruleFingerprint", "==", fingerprint).get();
+        assert.deepEqual(proofs.docs.map(proof => [proof.id, proof.get("at")]), [[legacyApproval.id, originalTimestamp]]);
       } else {
         await assert.rejects(approvePepperAmountReview(workspaceId, "demo-finance", toReview.id, expected, approvalInput), /leitura das vias/);
         const [oldRule] = pepperRulesSchema.parse([{ ...approvalInput, id: `charge-${toReview.id}`,

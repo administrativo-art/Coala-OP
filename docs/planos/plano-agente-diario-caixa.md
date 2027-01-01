@@ -81,6 +81,17 @@ O backend registra um motivo por caso analisado, incluindo os que ficam fora do 
 
 ## Implantação
 
+### Evidências recorrentes pela CLI
+
+O comando abaixo consulta duas revisões da Pepper em ordem cronológica, com a sessão de um administrador titular do Coala.
+
+```sh
+node --import tsx scripts/financial/coala-authenticated-payment.mts pepper-recurring-evidence \
+  --email administrativo@coalashakes.com --previous-id ID_ANTERIOR --current-id ID_ATUAL
+```
+
+`available` apresenta competência, estado, versão e valores confirmados. Uma revisão ainda aberta aparece sem decisão. `different_series` indica séries comprovadamente distintas. `evidence_unavailable` indica que a prova ou o conteúdo da versão não pôde ser recuperado. As novas aprovações passam a preservar a versão efetivamente aprovada. Uma versão legada continua recuperável enquanto a configuração disponível corresponder ao fingerprint do evento. A consulta serve à validação do histórico e não executa regras.
+
 1. **Simular sem gravações financeiras.** Em ambiente de teste, reproduzir cobrança válida, duplicada, vencida, sem vínculo, ordem já preparada e divergência de favorecido ou valor. Em seguida, validar uma amostra real autorizada em leitura. O Financeiro confere quais casos Pepper encaminharia e por quê.
 2. **Pilotar o tratamento completo no primeiro escopo aprovado.** Habilitar conciliação, vínculo, lançamento, rateio e preparo conforme a regra aplicável de cada caso. Cada resultado registra quais gravações foram confirmadas, o ID da ordem criada ou o motivo da pendência. Repetições do agendamento e corridas com preparo manual devem recuperar a mesma ordem. [Entrega e repetição no Cloud Scheduler](https://docs.cloud.google.com/scheduler/docs/overview).
 3. **Ampliar a cobertura por regra comprovada.** A regra define fornecedor ou origem, conta, unidade de referência, competência e rateio onde couber. Quando a operação ainda não existir no backend, registrar a lacuna. Fornecedor novo, classificação indefinida, rateio sem critérios ou dados conflitantes seguem para revisão humana.

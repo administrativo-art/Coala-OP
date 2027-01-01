@@ -8,7 +8,7 @@ import { planAccountantDocumentReturn } from '../../../src/features/hr/accountan
 import { AccountantPackageFileError, buildAccountantPackagePdf } from '../../../src/features/hr/accountant/package-pdf.server';
 import { accountantPackageSources } from '../../../src/features/hr/accountant/package-sources';
 import { accountantReadOnlyRows } from '../../../src/features/hr/accountant/read-only-rows';
-import { parseReviewedFormData } from '../../../src/features/hr/accountant/reviewed-form-data';
+import { missingAccountantGenerationFields, parseReviewedFormData, resolveAccountantFormText } from '../../../src/features/hr/accountant/reviewed-form-data';
 import { accountantSendInProgress } from '../../../src/features/hr/accountant/send-reservation';
 import { accountantReturnPending, missingAccountantPrerequisites } from '../../../src/features/hr/accountant/workflow';
 import { accountantSentVersionOutdated } from '../../../src/features/hr/accountant/sent-version';
@@ -126,4 +126,23 @@ test('cada dado é salvo sozinho, mesmo que outro ainda falte ou esteja inválid
   assert.ok(parseReviewedFormData({ maritalStatus: 'Não informado' }).error);
   assert.ok(parseReviewedFormData({ employeeName: ' ' }).error);
   assert.ok(parseReviewedFormData({}).error);
+});
+test('P5: dados da etapa e valores legados têm a mesma validação para gerar', () => {
+  const form = resolveAccountantFormText({
+    employerUnitName: 'Empresa sintética', employerCnpj: '11.222.333/0001-80',
+    candidateName: 'Pessoa sintética', publicFormAnswers: { educationLevel: 'Não informada' },
+    jobRoleName: 'Atendimento', probationV2: { schedule: { firstPeriod: { days: 30 } } },
+    documents: [{ status: 'approved', extractedFields: { maritalStatus: 'Solteiro(a)' } }],
+  }, { role: { workSchedule: 'Escala sintética' } });
+  const generation = { form, admissionDate: '2027-01-04', salaryReady: true };
+  assert.deepEqual(missingAccountantGenerationFields(generation), ['CNPJ da empresa', 'CPF da candidata', 'Escolaridade']);
+  assert.deepEqual(missingAccountantGenerationFields({ ...generation, hiddenCpfReady: true }), ['CNPJ da empresa', 'Escolaridade']);
+  assert.deepEqual(missingAccountantGenerationFields({
+    ...generation, hiddenCpfReady: true,
+    form: { ...form, employerCnpj: '11.222.333/0001-81', educationLevel: 'Ensino médio' },
+  }), []);
+  const redactedForm = { ...form, maritalStatus: '' };
+  assert.deepEqual(missingAccountantGenerationFields({
+    ...generation, form: redactedForm, documentMaritalStatusReady: true,
+  }), missingAccountantGenerationFields(generation));
 });
