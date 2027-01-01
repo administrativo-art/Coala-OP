@@ -42,6 +42,7 @@ test('perfil somente Ponto conserva calendário e etapas sem consultar a folha',
     await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
     await page.goto('/dashboard/dp/fechamento');
     await expect(page.getByRole('heading', { name: 'Fechamento mensal' })).toBeVisible();
+    await page.getByRole('button', { name: new RegExp(`^${month.slice(0, 4)} ·`) }).click();
     await page.getByRole('button', { name: cardName(month) }).click();
     const macro = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
     await expect(macro.getByRole('button')).toHaveCount(4);
@@ -433,7 +434,7 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
 
   await page.goto('/dashboard/dp/fechamento', { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Fechamento mensal' })).toBeVisible({ timeout: 180_000 });
-  if (month.slice(0, 4) !== String(new Date().getUTCFullYear())) await page.getByRole('button', { name: /encerrado/ }).click();
+  await page.getByRole('button', { name: new RegExp(`^${month.slice(0, 4)} ·`) }).click();
   await page.getByRole('button', { name: cardName(month) }).click();
 
   // Abre numa pessoa da primeira organização; os dias da outra ficam avisados.

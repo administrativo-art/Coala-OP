@@ -347,6 +347,7 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
     await page.goto('/dashboard/dp/fechamento');
     await expect(page.getByRole('heading', { name: 'Folha regional' })).toBeVisible();
+    await page.getByLabel('Competência').fill('2026-11');
     await expect(page.getByRole('heading', { name: 'Regionais da competência' })).toBeVisible();
     await expect(page.getByText('Regional Demo').first()).toBeVisible();
     await expect(page.getByText('Visão geral do ano')).toHaveCount(0);
@@ -635,7 +636,9 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     await page.goto('/login'); await page.getByLabel('E-mail').fill(email); await page.getByLabel('Senha').fill(password);
     await page.getByRole('button', { name: 'Entrar no sistema' }).click();
     await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
-    await page.goto('/dashboard/dp/fechamento'); await page.getByRole('button', { name: /Regional Demo/ }).first().click();
+    await page.goto('/dashboard/dp/fechamento');
+    await page.getByLabel('Competência').fill('2026-11');
+    await page.getByRole('button', { name: /Regional Demo/ }).first().click();
     await openArea(page, 'Fechamento da folha', 'Recibos');
     await expect(page.getByRole('heading', { name: 'Recibos', exact: true })).toBeVisible();
     const receiptsRegion = page.getByRole('region', { name: 'Recibos da folha' });
