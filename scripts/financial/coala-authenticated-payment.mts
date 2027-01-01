@@ -15,7 +15,8 @@ import { entityPixProfileInputSchema } from "../../src/features/financial/benefi
 import { firebaseClientConfig } from "../../src/lib/firebase-client-config";
 import { interOverdueMinimumCents } from "../../src/features/financial/payment-requests/inter-overdue-quote";
 import { validateOverdueSettlementCliRevision, validatePaymentCliAction, validatePaymentCliCancellation, validatePaymentCliPixAction, validatePaymentCliPixPreparation, validatePaymentCliPreparation } from "./payment-cli-contract";
-import { paymentReadPath, summarizePaymentRead } from "./payment-cli-read-contract";
+import { paymentReadPath, pepperEvidenceRequest, summarizePaymentRead } from "./payment-cli-read-contract";
+import { pepperEvidenceResponseSchema } from "../../src/features/financial/inbox/pepper-recurring-evidence-contract";
 import { paymentLookupQuery, decodeFirestoreValue } from "./payment-cli-query-contract";
 import { mainPaymentLookupQuery, summarizeMainPaymentLookup } from "./payment-cli-main-query-contract";
 import { isCatalogLookupKind, mainCatalogReadRequest, readMainCatalog } from "./payment-cli-catalog-read";
@@ -141,6 +142,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts cancel-replace --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --current-scheduled-for AAAA-MM-DD --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts salary-pix-replace|salary-pix-authorize|salary-pix-send --email EMAIL --previous-id ORIGINAL --expense-id EXPENSE_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-statement-review --email EMAIL [--conflict-counts]
+  npx tsx scripts/financial/coala-authenticated-payment.mts pepper-recurring-evidence --email EMAIL --previous-id INBOX_ID --current-id INBOX_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-list --email EMAIL --batch-id ID [--cursor CURSOR]
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-preview --email EMAIL --batch-id ID --statement-id ID
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-confirm --email EMAIL --batch-id ID --statement-id ID --preview HASH --reason MOTIVO --confirm-financial-actions
@@ -230,9 +232,9 @@ async function coalaGet(token: string) {
   return body.requests;
 }
 
-async function coalaRead(token: string, path: string) {
+async function coalaRead(token: string, path: string, extraHeaders?: Record<string, string>) {
   const response = await paymentCliFetch(`${COALA_URL}${path}`, {
-    headers: { Authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error",
+    headers: { ...extraHeaders, Authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error",
     signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) throw new PaymentCliError(`O Coala recusou a consulta (HTTP ${response.status}). Nenhuma ação financeira foi feita.`);
@@ -814,7 +816,7 @@ async function runSalaryPixCommand(command: string, email: string) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (![...salaryPixCommands, "inter-statement-review", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "pepper-review-approve", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "supplier-pix-record-check", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (![...salaryPixCommands, "inter-statement-review", "pepper-recurring-evidence", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "pepper-review-approve", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "supplier-pix-record-check", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -823,6 +825,13 @@ async function main() {
   if (command === "login") return login(email);
   if (command === "session") return serveMemorySession(email);
   if (salaryPixCommands.includes(command)) return runSalaryPixCommand(command, email);
+  if (command === "pepper-recurring-evidence") {
+    const { path, headers } = pepperEvidenceRequest(requireOption("previous-id"), requireOption("current-id"));
+    const response = pepperEvidenceResponseSchema.safeParse(await coalaRead(await commandToken(email), path, headers));
+    if (!response.success) throw new PaymentCliError("O Coala não retornou as evidências esperadas da Pepper.");
+    process.stdout.write(JSON.stringify(response.data) + "\n");
+    return;
+  }
   if (command === "inter-statement-review") {
     const suffix = process.argv.includes("--conflict-counts") ? "&conflicts=counts" : "";
     const result = await coalaRead(await commandToken(email), "/api/financial/data?view=inter-statement-review" + suffix);

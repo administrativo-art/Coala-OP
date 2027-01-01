@@ -11,6 +11,7 @@ import { verifiedAmountDocument, verifyPepperDocumentComposition, verifyPepperLe
 import type { FinancialInboxMessage } from "./types";
 import { analyzePepperDocument, pepperHistoryStamp } from "./pepper-document-analysis.server";
 import { hasPepperDocumentFpp, samePepperDocumentBreakdown } from "./pepper-document-components";
+import { pepperRuleVersionRef } from "./pepper-recurring-evidence.server";
 
 const conflict = (code: string, safeMessage: string) => new AppError({ code, kind: "CONFLICT", safeMessage });
 
@@ -111,6 +112,7 @@ export async function approvePepperAmountReview(workspaceId: string, actorId: st
     const next = pepperRulesSchema.safeParse([...active, rule]);
     if (!next.success) throw conflict("PEPPER_APPROVAL_RULE_CONFLICT", "A configuração não comporta outra regra individual.");
     transaction.set(settingsRef, { workspaceId, pepperPreparationRules: next.data }, { merge: true });
+    transaction.set(pepperRuleVersionRef(workspaceId, fingerprint), { workspaceId, rule });
     transaction.create(settingsRef.collection("events").doc(), {
       type: "PEPPER_INBOX_AMOUNT_RULE_APPROVED", actorId, workspaceId, messageId, at: new Date().toISOString(),
       provisionId: expected.provisionId, documentSha256: expected.documentSha256, ruleFingerprint: fingerprint,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paymentReadPath, summarizePaymentRead } from "../../../scripts/financial/payment-cli-read-contract";
+import { paymentReadPath, pepperEvidenceRequest, summarizePaymentRead } from "../../../scripts/financial/payment-cli-read-contract";
+import { pepperEvidenceResponseSchema } from "../../../src/features/financial/inbox/pepper-recurring-evidence-contract";
 import { paymentLookupQuery, decodeFirestoreValue } from "../../../scripts/financial/payment-cli-query-contract";
 
 test("lookup fixa campo, igualdade, limite e recusa consultas arbitrárias", () => {
@@ -38,6 +39,17 @@ test("consultas CLI exigem filtro limitado ou ID exato, sem coleção aberta", (
     { command: "document", collection: "expenses", id: "../users" },
     { command: "document", collection: "expenses", id: "" },
   ]) assert.throws(() => paymentReadPath(input));
+});
+
+test("evidências recorrentes usam dois IDs exatos em cabeçalhos e rejeitam saída fora do contrato", () => {
+  assert.deepEqual(pepperEvidenceRequest("boleto-a", "boleto-b"), {
+    path: "/api/financial/data?view=pepper-recurring-evidence",
+    headers: { "x-coala-pepper-previous": "boleto-a", "x-coala-pepper-current": "boleto-b" },
+  });
+  assert.throws(() => pepperEvidenceRequest("boleto-a", "boleto-a"));
+  assert.throws(() => pepperEvidenceRequest("../outro", "boleto-b"));
+  assert.equal(pepperEvidenceResponseSchema.safeParse({ status: "evidence_unavailable" }).success, true);
+  assert.equal(pepperEvidenceResponseSchema.safeParse({ status: "evidence_unavailable", rule: "restrita" }).success, false);
 });
 
 test("saída minimiza mensagens e explicita cobertura parcial", () => {
