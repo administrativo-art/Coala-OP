@@ -1,3 +1,5 @@
+import { canViewOnboardingCpf } from '@/lib/hr-formalization-permissions';
+import { omitAsoRequestCpf, omitAsoWorkflowCpf } from '@/features/hr/onboarding/process-redaction.server';
 import type { HrAccess } from '@/features/hr/lib/server-access';
 import { AppError } from "@/lib/observability/app-error";
 import { onboardingFieldCorrectionsPending } from "@/lib/hr/onboarding-field-corrections";
@@ -172,14 +174,15 @@ function assertIdentityReadyForClinic(process: Parameters<typeof onboardingIdent
   throw new AppError({ code: 'ASO_IDENTITY_PENDING', kind: 'CONFLICT', safeMessage: 'Aprove o documento de identidade (e conclua a correção de nome/CPF, se houver) antes de enviar à clínica.' });
 }
 
-export const GET = secureRoute(onboardingProcessRoute('aso-workflow', 'GET', 'aso.view'), async ({ request, security: { resource: snapshot } }) => {
+export const GET = secureRoute(onboardingProcessRoute('aso-workflow', 'GET', 'aso.view'), async ({ request, security: { actor: access, resource: snapshot } }) => {
   const id = snapshot.id;
   const process = snapshot.data() ?? {};
   const workflow = record(process.asoWorkflow);
   const asset = request.nextUrl.searchParams.get('asset');
   const view = request.nextUrl.searchParams.get('view');
+  const visibleWorkflow = canViewOnboardingCpf(access.permissions, access.isDefaultAdmin) ? workflow : omitAsoWorkflowCpf(workflow);
   if (view === 'workflow') {
-    return NextResponse.json({ workflow }, { headers: { 'Cache-Control': 'private, no-store' } });
+    return NextResponse.json({ workflow: visibleWorkflow }, { headers: { 'Cache-Control': 'private, no-store' } });
   }
   if (view === 'payment') {
     const paymentRequestId = text(workflow.paymentRequestId, 180);
@@ -227,7 +230,7 @@ export const GET = secureRoute(onboardingProcessRoute('aso-workflow', 'GET', 'as
     return fileResponse(text(contract.storagePath, 1500), fileName, 'application/pdf');
   }
   const events = await snapshot.ref.collection('asoEvents').orderBy('at', 'desc').limit(50).get();
-  return NextResponse.json({ workflow, events: events.docs.map(doc => ({ id: doc.id, ...doc.data() })) });
+  return NextResponse.json({ workflow: visibleWorkflow, events: events.docs.map(doc => ({ id: doc.id, ...doc.data() })) });
 });
 
 export const PATCH = secureRoute(onboardingProcessRoute('aso-workflow', 'PATCH', 'aso.manage'), async ({ request, security: { actor: access, resource: snapshot } }) => {
@@ -279,7 +282,8 @@ export const PATCH = secureRoute(onboardingProcessRoute('aso-workflow', 'PATCH',
           clinicEntityId,
         }),
       ]);
-      return NextResponse.json({ ok: true, requestValidation });
+      return NextResponse.json({ ok: true, requestValidation: canViewOnboardingCpf(access.permissions, access.isDefaultAdmin)
+        ? requestValidation : omitAsoRequestCpf(requestValidation) });
     } catch (error) {
       return NextResponse.json({ error: errorMessage(error, 'Não foi possível preparar a solicitação do ASO.') }, { status: 409 });
     }
