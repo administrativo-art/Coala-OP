@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
-import type { PDFPageProxy } from 'pdfjs-dist';
+import type { PDFDocumentLoadingTask, PDFPageProxy } from 'pdfjs-dist';
+import type { Worker } from 'tesseract.js';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 
 import { normalizedBankSlipLine, paymentBarcodeLinesFromText } from '@/features/financial/inbox/parser';
@@ -11,7 +12,9 @@ import { validatedCollectionBarcode } from './inbox-barcode';
 const MAX_PAGES = 6;
 const MAX_SIDE = 4200;
 const MAX_SYMBOLS = 8;
+const PRINTED_READ_TIMEOUT_MS = 15_000;
 let readerPrepared = false;
+let printedReadInProgress = false;
 
 function prepareReader() {
   if (readerPrepared) return;
@@ -82,36 +85,55 @@ function printedLines(text: string) {
 }
 
 async function readPrintedSlipLine(buffer: Buffer) {
-  const { createWorker, OEM, PSM } = await import('tesseract.js');
+  if (printedReadInProgress) return null;
   const langPath = join(process.cwd(), 'node_modules/@tesseract.js-data/eng/4.0.0_best_int');
-  // The OCR language model and WASM ship with the server. Never use a CDN or a remote OCR service.
-  const languageData = join(langPath, 'eng.traineddata.gz');
-  if (!existsSync(languageData)) return null;
-  const worker = await createWorker('eng', OEM.LSTM_ONLY, { langPath, cacheMethod: 'none', errorHandler: () => {} });
+  if (!existsSync(join(langPath, 'eng.traineddata.gz'))) return null;
+
+  printedReadInProgress = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Tempo de leitura óptica excedido.')), PRINTED_READ_TIMEOUT_MS);
+  });
+  const bounded = <T>(work: Promise<T>) => Promise.race([work, deadline]);
+  let startingWorker: Promise<Worker> | undefined;
+  let worker: Worker | undefined;
+  let task: PDFDocumentLoadingTask | undefined;
+
   try {
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: '240' });
-    const pdfjs = await import(/* webpackIgnore: true */ 'pdfjs-dist/legacy/build/pdf.mjs');
-    const task = pdfjs.getDocument({ data: new Uint8Array(buffer), maxImageSize: 16_000_000, useSystemFonts: true });
-    try {
-      const document = await task.promise;
-      if (!document.numPages || document.numPages > MAX_PAGES) return null;
-      const lines: string[] = [];
-      for (let index = 1; index <= document.numPages; index += 1) {
-        const page = await document.getPage(index);
-        const canvas = await rasterizeSlipPage(page);
-        if (!canvas) return null;
-        const { data } = await worker.recognize(canvas.toBuffer('image/png'));
-        page.cleanup();
-        lines.push(...printedLines(data.text));
-        if (lines.length > 1) return null;
-      }
-      const [line] = lines;
-      return line?.length === 47 || line?.length === 48 ? verifiedPaymentCode(line) : null;
-    } finally {
-      await task.destroy().catch(() => undefined);
+    // O modelo é lido do disco e a imagem permanece no processo local.
+    const { createWorker, OEM, PSM } = await bounded(import('tesseract.js'));
+    startingWorker = createWorker('eng', OEM.LSTM_ONLY, { langPath, cacheMethod: 'none', errorHandler: () => {} });
+    worker = await bounded(startingWorker);
+    await bounded(worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: '240' }));
+    const pdfjs = await bounded(import(/* webpackIgnore: true */ 'pdfjs-dist/legacy/build/pdf.mjs'));
+    task = pdfjs.getDocument({ data: new Uint8Array(buffer), maxImageSize: 16_000_000, useSystemFonts: true });
+    const document = await bounded(task.promise);
+    if (!document.numPages || document.numPages > MAX_PAGES) return null;
+    const lines: string[] = [];
+    for (let index = 1; index <= document.numPages; index += 1) {
+      const page = await bounded(document.getPage(index));
+      const canvas = await bounded(rasterizeSlipPage(page));
+      if (!canvas) return null;
+      const { data } = await bounded(worker.recognize(canvas.toBuffer('image/png')));
+      page.cleanup();
+      lines.push(...printedLines(data.text));
+      if (lines.length > 1) return null;
     }
+    const [line] = lines;
+    return line?.length === 47 || line?.length === 48 ? verifiedPaymentCode(line) : null;
+  } catch {
+    return null;
   } finally {
-    await worker.terminate();
+    clearTimeout(timer);
+    if (startingWorker && !worker) {
+      // Se a inicialização ultrapassar o prazo, deixe a vaga ocupada até o worker ser encerrado.
+      void startingWorker.then(lateWorker => lateWorker.terminate()).catch(() => undefined).finally(() => {
+        printedReadInProgress = false;
+      });
+    } else {
+      await Promise.allSettled([worker?.terminate(), task?.destroy()]);
+      printedReadInProgress = false;
+    }
   }
 }
 

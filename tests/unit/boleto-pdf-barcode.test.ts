@@ -103,3 +103,10 @@ test('D6 recusa gráfico legível divergente mesmo com linha impressa correta', 
   const expected = normalizedBankSlipLine(bankCode(1))!;
   assert.equal(await verifyBankSlipPdf(await printedSlip([expected], bankCode(2)), expected), false);
 });
+
+test('D6 recusa a segunda leitura óptica enquanto outra está em execução', async () => {
+  const expected = normalizedBankSlipLine(bankCode(1))!;
+  const image = await printedSlip([expected]);
+  const results = await Promise.all([verifyBankSlipPdf(image, expected), verifyBankSlipPdf(image, expected)]);
+  assert.equal(results.filter(Boolean).length, 1);
+});
