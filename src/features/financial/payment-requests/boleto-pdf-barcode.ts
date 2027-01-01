@@ -85,7 +85,8 @@ export async function readPrintedSlipLine(buffer: Buffer, timeoutMs = PRINTED_RE
       // Um processo separado permite encerrar inclusive o WASM e o worker interno no prazo.
       const child = execFile(process.execPath, [script], {
         cwd: process.cwd(),
-        env: { PATH: process.env.PATH ?? '', TZ: 'UTC' },
+        env: { PATH: process.env.PATH ?? '', TZ: 'UTC', NODE_ENV: process.env.NODE_ENV ?? 'production' },
+        encoding: 'utf8',
         timeout: timeoutMs,
         killSignal: 'SIGKILL',
         maxBuffer: 64 * 1024,
