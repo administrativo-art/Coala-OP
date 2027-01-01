@@ -166,6 +166,9 @@ test('cria rascunho com comprovante, envia e analisa pedido atribuído', async (
   await expect(page.getByText('Aviso de ausência')).toBeVisible();
   await page.getByRole('button', { name: 'Marcar como lido' }).click();
   await expect.poll(() => noticeMarked).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Aviso de ausência')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Notificações' })).toBeFocused();
 
   await newAbsence.click();
   await page.getByRole('combobox', { name: 'Colaborador' }).click();
