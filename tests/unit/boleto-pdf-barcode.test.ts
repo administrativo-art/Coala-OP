@@ -7,7 +7,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
 import { validatedCollectionBarcode } from '../../src/features/financial/payment-requests/inbox-barcode';
 import { normalizedBankSlipLine } from '../../src/features/financial/inbox/parser';
-import { readBankSlipGraphicsFromPdf, verifyBankSlipPdf } from '../../src/features/financial/payment-requests/boleto-pdf-barcode';
+import { readBankSlipGraphicsFromPdf, readPrintedSlipLine, verifyBankSlipPdf } from '../../src/features/financial/payment-requests/boleto-pdf-barcode';
 
 const require = createRequire(import.meta.url);
 const writerBinary = readFileSync(require.resolve('zxing-wasm/writer/zxing_writer.wasm'));
@@ -107,6 +107,14 @@ test('D6 recusa gráfico legível divergente mesmo com linha impressa correta', 
 test('D6 recusa a segunda leitura óptica enquanto outra está em execução', async () => {
   const expected = normalizedBankSlipLine(bankCode(1))!;
   const image = await printedSlip([expected]);
-  const results = await Promise.all([verifyBankSlipPdf(image, expected), verifyBankSlipPdf(image, expected)]);
+  const results = await Promise.all([readPrintedSlipLine(image), readPrintedSlipLine(image)]);
   assert.equal(results.filter(Boolean).length, 1);
+});
+
+
+test('D6 encerra o processo ao vencer o prazo e volta a aceitar uma leitura', async () => {
+  const expected = normalizedBankSlipLine(bankCode(1))!;
+  const image = await printedSlip([expected]);
+  assert.equal(await readPrintedSlipLine(image, 1), null);
+  assert.equal(await readPrintedSlipLine(image), expected);
 });

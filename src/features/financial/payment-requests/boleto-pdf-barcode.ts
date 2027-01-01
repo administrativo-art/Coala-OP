@@ -1,8 +1,8 @@
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
-import type { PDFDocumentLoadingTask, PDFPageProxy } from 'pdfjs-dist';
-import type { Worker } from 'tesseract.js';
+import type { PDFPageProxy } from 'pdfjs-dist';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 
 import { normalizedBankSlipLine, paymentBarcodeLinesFromText } from '@/features/financial/inbox/parser';
@@ -73,67 +73,31 @@ export async function readBankSlipGraphicsFromPdf(buffer: Buffer): Promise<Barco
   }
 }
 
-function printedLines(text: string) {
-  const formattedBankLine = /(?<!\d)\d{5}\.\d{5}[ \t]+\d{5}\.\d{6}[ \t]+\d{5}\.\d{6}[ \t]+\d[ \t]+\d{14}(?!\d)/g;
-  const longDigitRun = /\d(?:[ .\t-]*\d){46,}/g;
-
-  return text.split(/\r?\n/).flatMap(row => {
-    const formatted = row.match(formattedBankLine) ?? [];
-    const other = row.replace(formattedBankLine, '|').match(longDigitRun) ?? [];
-    return [...formatted, ...other].map(line => line.replace(/\D/g, ''));
-  });
-}
-
-async function readPrintedSlipLine(buffer: Buffer) {
+export async function readPrintedSlipLine(buffer: Buffer, timeoutMs = PRINTED_READ_TIMEOUT_MS) {
   if (printedReadInProgress) return null;
-  const langPath = join(process.cwd(), 'node_modules/@tesseract.js-data/eng/4.0.0_best_int');
-  if (!existsSync(join(langPath, 'eng.traineddata.gz'))) return null;
+  const languageData = join(process.cwd(), 'node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz');
+  const script = join(process.cwd(), 'src/features/financial/payment-requests/boleto-printed-ocr.cjs');
+  if (!existsSync(languageData) || !existsSync(script)) return null;
 
   printedReadInProgress = true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Tempo de leitura óptica excedido.')), PRINTED_READ_TIMEOUT_MS);
-  });
-  const bounded = <T>(work: Promise<T>) => Promise.race([work, deadline]);
-  let startingWorker: Promise<Worker> | undefined;
-  let worker: Worker | undefined;
-  let task: PDFDocumentLoadingTask | undefined;
-
   try {
-    // O modelo é lido do disco e a imagem permanece no processo local.
-    const { createWorker, OEM, PSM } = await bounded(import('tesseract.js'));
-    startingWorker = createWorker('eng', OEM.LSTM_ONLY, { langPath, cacheMethod: 'none', errorHandler: () => {} });
-    worker = await bounded(startingWorker);
-    await bounded(worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: '240' }));
-    const pdfjs = await bounded(import(/* webpackIgnore: true */ 'pdfjs-dist/legacy/build/pdf.mjs'));
-    task = pdfjs.getDocument({ data: new Uint8Array(buffer), maxImageSize: 16_000_000, useSystemFonts: true });
-    const document = await bounded(task.promise);
-    if (!document.numPages || document.numPages > MAX_PAGES) return null;
-    const lines: string[] = [];
-    for (let index = 1; index <= document.numPages; index += 1) {
-      const page = await bounded(document.getPage(index));
-      const canvas = await bounded(rasterizeSlipPage(page));
-      if (!canvas) return null;
-      const { data } = await bounded(worker.recognize(canvas.toBuffer('image/png')));
-      page.cleanup();
-      lines.push(...printedLines(data.text));
-      if (lines.length > 1) return null;
-    }
-    const [line] = lines;
-    return line?.length === 47 || line?.length === 48 ? verifiedPaymentCode(line) : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    if (startingWorker && !worker) {
-      // Se a inicialização ultrapassar o prazo, deixe a vaga ocupada até o worker ser encerrado.
-      void startingWorker.then(lateWorker => lateWorker.terminate()).catch(() => undefined).finally(() => {
-        printedReadInProgress = false;
+    return await new Promise<string | null>(resolve => {
+      // Um processo separado permite encerrar inclusive o WASM e o worker interno no prazo.
+      const child = execFile(process.execPath, [script], {
+        cwd: process.cwd(),
+        env: { PATH: process.env.PATH ?? '', TZ: 'UTC' },
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        maxBuffer: 64 * 1024,
+      }, (error, stdout) => {
+        const line = !error && stdout.match(/^COALA_PRINTED_LINE (\d{47,48})$/m)?.[1];
+        resolve(line ? verifiedPaymentCode(line) : null);
       });
-    } else {
-      await Promise.allSettled([worker?.terminate(), task?.destroy()]);
-      printedReadInProgress = false;
-    }
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(buffer);
+    });
+  } finally {
+    printedReadInProgress = false;
   }
 }
 

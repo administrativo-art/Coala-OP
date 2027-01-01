@@ -58,6 +58,7 @@ const nextConfig = {
     '/api/mobile/payments/**': [
       ...pdfAnalysisRuntimeAssets,
       './node_modules/zxing-wasm/dist/reader/zxing_reader.wasm',
+      './src/features/financial/payment-requests/boleto-printed-ocr.cjs',
       './node_modules/tesseract.js/src/**',
       './node_modules/tesseract.js-core/tesseract-core*.wasm',
       './node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
