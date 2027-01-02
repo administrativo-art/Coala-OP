@@ -53,10 +53,11 @@ const enforcer = defineSecurityEnforcer<NextRequest, StaticRouteContext, unknown
 export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
   const openOnly = security.input?.scope === "open";
   const limit = 500;
-  const [send, failed, review, recent] = await Promise.all([listPaymentRequestsInStatuses(MOBILE_SEND_STATUSES, limit),
+  const [send, approval, failed, review, recent] = await Promise.all([listPaymentRequestsInStatuses(MOBILE_SEND_STATUSES, limit),
+    listPaymentRequestsInStatuses(["awaiting_bank_approval"], limit),
     listPaymentRequestsInStatuses(MOBILE_FAILED_STATUSES, limit), listPaymentRequestsForBeneficiaryReview(limit),
     openOnly ? [] : listPaymentRequests(limit)]);
-  const requests = mobileRequestsFor([...recent, ...send, ...failed, ...review.requests], security.actor.workspace_id, WORKSPACE_ID);
+  const requests = mobileRequestsFor([...recent, ...send, ...approval, ...failed, ...review.requests], security.actor.workspace_id, WORKSPACE_ID);
   // The home screen only counts: it does not pay for the expense reads.
   const [contexts, names] = openOnly ? [new Map(), new Map()] : await Promise.all([
     canViewMobileExpense(security.actor)
@@ -65,7 +66,7 @@ export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
   return NextResponse.json(
     // At a limit something may be missing: the app says so and never claims "em dia".
     { payments: mobilePaymentsFor(requests, security.actor.workspace_id, WORKSPACE_ID, contexts, names),
-      truncated: send.length >= limit || failed.length >= limit || review.truncated || recent.length >= limit },
+      truncated: send.length >= limit || approval.length >= limit || failed.length >= limit || review.truncated || recent.length >= limit },
     { headers: { "Cache-Control": "private, no-store" } },
   );
 });

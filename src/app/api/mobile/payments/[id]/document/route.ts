@@ -29,7 +29,7 @@ export const GET = secureRoute({
 }, async ({ security }) => {
   const file = await loadMobileBoletoDocument(security.resource, security.actor);
   const contents = file ? await readMobileBoletoDocument(file) : null;
-  if (!contents) throw new AppError({ code: "MOBILE_PAYMENT_DOCUMENT_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "PDF indisponível para este pagamento." });
+  if (!contents) throw new AppError({ code: "MOBILE_PAYMENT_DOCUMENT_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Nenhum PDF acessível foi confirmado com o código deste boleto." });
   return new NextResponse(new Uint8Array(contents), {
     headers: { "Content-Type": "application/pdf", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
   });
