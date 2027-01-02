@@ -7,8 +7,7 @@ import com.coalaone.go.ui.paymentBucket
 import com.coalaone.go.ui.paymentFilters
 import com.coalaone.go.ui.paymentMatches
 import com.coalaone.go.ui.paymentNeedsCheck
-import com.coalaone.go.ui.paymentsElsewhere
-import com.coalaone.go.ui.paymentsFilteredOut
+import com.coalaone.go.ui.hiddenActionablePayments
 import com.coalaone.go.ui.paymentsShown
 import com.coalaone.go.ui.paymentCompetence
 import com.coalaone.go.ui.paymentDueLine
@@ -43,7 +42,7 @@ class PaymentActionsTest {
 
     @Test fun listSaysWhatThePaymentIsAndWhere() {
         val rent = item.copy(payeeName = null, supplier = "Imobiliária sintética", category = "Aluguel", units = listOf("Quiosque A"))
-        assertEquals("Imobiliária sintética", paymentTitle(rent))
+        assertEquals("Nome não consta no boleto", paymentTitle(rent))
         assertEquals("Aluguel · Quiosque A", paymentSubject(rent))
         assertEquals("Aluguel · 2 unidades", paymentSubject(rent.copy(units = listOf("A", "B"))))
         assertEquals("Boleto de gelo", paymentSubject(item))
@@ -77,8 +76,11 @@ class PaymentActionsTest {
         val december = YearMonth.of(2026, 12)
         val later = item.copy(id = "later", dueDate = "2027-01-11")
         val undated = item.copy(id = "undated", dueDate = null)
-        assertEquals(listOf("p", "undated"), paymentsShown(listOf(undated, later, item), setOf("ready"), december, "").map { it.id })
-        assertEquals(listOf(YearMonth.of(2027, 1) to 1), paymentsElsewhere(listOf(item, later), setOf("ready"), december))
+        val bankApproval = later.copy(id = "bank", group = "bank", status = "awaiting_bank_approval")
+        val items = listOf(undated, later, item, bankApproval)
+        val shown = paymentsShown(items, setOf("ready", "approval"), december, "")
+        assertEquals(listOf("p", "undated"), shown.map { it.id })
+        assertEquals(listOf("later", "bank"), hiddenActionablePayments(items, shown).map { it.id })
     }
 
     @Test fun searchReadsAmountAndName() {
@@ -93,13 +95,25 @@ class PaymentActionsTest {
 
     @Test fun confirmationNeverShowsTheExpenseSupplierAsThePayee() {
         val text = paymentConfirmation("submit", item.copy(payeeName = null, supplier = "Fornecedor sintético", payeeDocument = "22.222.222/0001-22"))
-        assertTrue(text.contains("favorecido sem nome no boleto · 22.222.222/0001-22"))
-        assertTrue(text.contains("Na despesa: Fornecedor sintético"))
+        assertTrue(text.contains("Nome não consta no boleto · CNPJ 22.222.222/0001-22"))
+        assertTrue(text.contains("Fornecedor na despesa: Fornecedor sintético"))
+        val fromRegistry = item.copy(payeeName = null, registeredPayeeName = "Cadastro sintético")
+        assertEquals("Nome não consta no boleto", paymentTitle(fromRegistry))
+        assertTrue(paymentConfirmation("submit", fromRegistry).contains("Nome no cadastro pelo CNPJ: Cadastro sintético"))
+        val known = item.copy(supplier = "Fornecedor sintético", supplierCnpjMismatch = true)
+        val conflict = paymentConfirmation("submit", known)
+        assertTrue(conflict.contains("Empresa sintética") && conflict.contains("Fornecedor na despesa: Fornecedor sintético"))
+        assertTrue(conflict.contains("O CNPJ do fornecedor na despesa é diferente do CNPJ do boleto."))
     }
 
     @Test fun filtersNeverHideWhatStillNeedsThePerson() {
-        val items = listOf(item, item.copy(group = "attention", status = "rejected"), item.copy(group = "attention", status = "failed"))
-        assertEquals(listOf("ready" to 1, "rejected" to 1), paymentsFilteredOut(items, setOf("attention")))
-        assertEquals(listOf("ready" to 1, "attention" to 1, "rejected" to 1), paymentsFilteredOut(items, setOf("paid")))
+        val items = listOf(item, item.copy(id = "rejected", group = "attention", status = "rejected"),
+            item.copy(id = "failed", group = "attention", status = "failed"),
+            item.copy(id = "paid", group = "paid", status = "paid"))
+        val december = YearMonth.of(2026, 12)
+        val attention = paymentsShown(items, setOf("attention"), december, "")
+        assertEquals(listOf("p", "rejected"), hiddenActionablePayments(items, attention).map { it.id })
+        val noMatch = paymentsShown(items, paymentFilters.map { it.first }.toSet(), december, "sem resultado")
+        assertEquals(listOf("p", "rejected", "failed"), hiddenActionablePayments(items, noMatch).map { it.id })
     }
 }

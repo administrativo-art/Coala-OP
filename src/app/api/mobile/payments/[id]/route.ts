@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { mobilePaymentDetail, mobilePaymentEnforcer } from "@/features/financial/payment-requests/mobile-actions.server";
-import { loadMobileBoletoDocument } from "@/features/financial/payment-requests/mobile-boleto.server";
+import { mobileBoletoAvailability } from "@/features/financial/payment-requests/mobile-boleto.server";
 import { loadMobileLinkedExpense, loadMobilePayeeNames } from "@/features/financial/payment-requests/mobile-context.server";
 import { mobileAsoRequestedOn } from "@/features/financial/payment-requests/mobile-view";
 import { defineSecurityContract } from "@/lib/security/route-contract";
@@ -33,13 +33,12 @@ export const GET = secureRoute({
   const [expense, names, document] = await Promise.all([
     loadMobileLinkedExpense(resource, actor),
     loadMobilePayeeNames([resource], actor.workspace_id),
-    // A file that cannot be located only hides the button: it never blocks the payment screen.
-    loadMobileBoletoDocument(resource, actor).catch(() => null),
+    mobileBoletoAvailability(resource, actor),
   ]);
   return NextResponse.json({
     ...mobilePaymentDetail(resource, actor, expense?.context, names),
     requestedOn: mobileAsoRequestedOn(resource),
     expense: expense?.details ?? null,
-    hasDocument: Boolean(document),
+    ...document,
   }, { headers });
 });

@@ -4,6 +4,7 @@ import { getFirestore } from "firebase-admin/firestore";
 
 import { assertFirestoreEmulatorSafety } from "../../helpers/firestore-emulator-safety.mjs";
 import { shiftClosureDate, todayInClosureTimezone } from "../../../src/features/financial/cash-closures/date";
+import { cashClosureOperatorId } from "../../../src/features/financial/cash-closures/operators";
 import {
   FINANCIAL_INBOX_RESOLUTION_STATE_ID,
   FINANCIAL_INBOX_RESOLUTION_VERSION,
@@ -36,6 +37,7 @@ export const E2E_CASH_COUNTING = {
   kioskId: "kiosk-e2e",
   kioskName: "Quiosque E2E",
   operatorId: "operator-cash-e2e",
+  secondOperatorId: "operator-second-e2e",
   operatorName: "Operador Caixa E2E",
 };
 export const E2E_VACATION = {
@@ -587,7 +589,10 @@ export async function resetFinancialE2EFixtures(options: { nativeConference?: bo
     createdAt: now,
     updatedAt: now,
   });
-  financialBatch.set(financialDb.collection("cashClosures").doc(cashClosureId).collection("lines").doc(`${E2E_CASH_COUNTING.operatorId}_cash`), {
+  const cashClosureRef = financialDb.collection("cashClosures").doc(cashClosureId);
+  financialBatch.delete(cashClosureRef.collection("lines").doc(`${E2E_CASH_COUNTING.secondOperatorId}_cash`));
+  financialBatch.delete(cashClosureRef.collection("cashClosureOperators").doc(cashClosureOperatorId(E2E_CASH_COUNTING.secondOperatorId)));
+  financialBatch.set(cashClosureRef.collection("lines").doc(`${E2E_CASH_COUNTING.operatorId}_cash`), {
     id: `${E2E_CASH_COUNTING.operatorId}_cash`,
     closureId: cashClosureId,
     workspaceId: "coala",

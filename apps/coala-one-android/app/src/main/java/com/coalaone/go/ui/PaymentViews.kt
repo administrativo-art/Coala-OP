@@ -126,9 +126,11 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
                 asksBank = actions.any { paymentNeedsCheck(open, it) }, requestedOn = current.requestedOn)
             current.expense?.let { LinkedExpenseCard(it) }
             if (current.hasDocument) Action("Abrir PDF arquivado", feedback.busy, secondary = true) { vm.openDocument() }
+            else current.documentUnavailableReason?.let { Text(it, color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
         }
         if (seeing && check?.result == "found") PaymentSheet("Pagamento encontrado no Inter", { seeing = false }) {
-            PaymentFacts(listOfNotNull("Favorecido" to (open.payeeName ?: "Sem nome no boleto"), check.amount?.let { "Valor" to paymentMoney(it) },
+            PaymentFacts(listOfNotNull("Favorecido" to paymentTitle(open), open.payeeDocument?.let { "Documento" to paymentDocumentLabel(it) },
+                check.amount?.let { "Valor" to paymentMoney(it) },
                 check.status?.let { "Situação" to it }, date(check.date)?.let { "Data" to it }))
             check.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             Text("Com um pagamento no banco, o app não cria outra ordem para este boleto.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
@@ -152,13 +154,10 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
             }
             ActiveFilters(filters) { chosen = (filters - it).joinToString(",") }
             Text(upper(count(shown.size)), color = Tokens.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 4.dp))
-            // What needs the person never disappears behind a filter or another month.
-            paymentsFilteredOut(payments, filters).forEach { (bucket, size) ->
-                val what = when (bucket) { "ready" -> "para enviar"; "attention" -> "em atenção"; else -> "recusado${if (size == 1) "" else "s"} pelo Inter" }
-                Elsewhere("${count(size)} $what") { chosen = (filters + bucket).joinToString(",") }
-            }
-            paymentsElsewhere(payments, filters, month).forEach { (other, size) ->
-                Elsewhere("${count(size)} em ${monthTitle(other).lowercase(brazil)}") { shownMonth = other.toString() }
+            val hidden = hiddenActionablePayments(payments, shown)
+            if (hidden.isNotEmpty()) {
+                SectionLabel("Pagamentos que exigem ação fora desta seleção")
+                hidden.forEach { item -> PaymentRow(item, state.checks[item.id]) { vm.show(item.id) } }
             }
             if (shown.isEmpty()) EmptyState("Nenhum pagamento encontrado", "Troque o mês, a busca ou os filtros.")
             val now = today()
@@ -215,12 +214,6 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
             InputChip(selected = true, onClick = { if (filters.size > 1) remove(id) }, label = { Text(if (filters.size > 1) "$label  ✕" else label) },
                 colors = InputChipDefaults.inputChipColors(selectedContainerColor = Tokens.accentSoft, selectedLabelColor = Tokens.wine))
         }
-    }
-}
-
-@Composable private fun Elsewhere(text: String, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = Tokens.warningBg)) {
-        Text("$text · ver", color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
     }
 }
 
@@ -313,6 +306,11 @@ private enum class Tone { ROSE, INFO, WARNING, OK, DANGER, GREY }
                     Text(paymentMoney(item.amount), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
                 }
                 Text(paymentSubject(item), color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                if (item.rail == "barcode" && item.payeeName.isNullOrBlank()) item.payeeDocument?.let {
+                    Text(paymentDocumentLabel(it), color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                }
+                paymentRegisteredPayee(item)?.let { Text(it, color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
+                paymentSupplierWarning(item)?.let { Text(it, color = Tokens.warning, style = MaterialTheme.typography.bodySmall) }
                 PaymentTag(item, check)
             }
         }
@@ -338,8 +336,10 @@ private enum class Tone { ROSE, INFO, WARNING, OK, DANGER, GREY }
         }
     }
     CardBlock {
-        Party("Favorecido", item.payeeName, item.payeeDocument, "O nome não consta neste boleto",
-            listOfNotNull(item.payeeNote, item.supplier?.takeIf { item.payeeName == null }?.let { "Fornecedor na despesa: $it" }))
+        Party("Favorecido", item.payeeName, item.payeeDocument,
+            if (item.rail == "barcode") "Nome não consta no boleto" else "Nome não informado na solicitação",
+            listOfNotNull(paymentRegisteredPayee(item), item.payeeNote))
+        ExpenseSupplier(item)
         HorizontalDivider(color = Tokens.border)
         Party("Pagador", item.payerName, item.payerDocument,
             if (item.rail == "barcode") "Não informado nesta cobrança" else "Não informado na solicitação")
@@ -422,6 +422,10 @@ private fun paymentSteps(item: PaymentItem): List<Pair<String, String>> = listOf
         else -> "Data solicitada" to date(requestedOn ?: item.scheduledFor)
     }
     Hero(item, day?.let { "$label: $it" })
+    if (item.rail == "barcode") CardBlock {
+        Party("Favorecido", item.payeeName, item.payeeDocument, "Nome não consta no boleto", listOfNotNull(paymentRegisteredPayee(item)))
+        ExpenseSupplier(item)
+    }
     if (label != "Data solicitada") {
         date(requestedOn)?.let { CardBlock { Fact("Data solicitada", it) } }
     }
@@ -449,6 +453,11 @@ private fun paymentSteps(item: PaymentItem): List<Pair<String, String>> = listOf
             }
         }
     }
+}
+
+@Composable private fun ExpenseSupplier(item: PaymentItem) {
+    paymentSupplierReference(item)?.let { Text(it, color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
+    paymentSupplierWarning(item)?.let { Text(it, color = Tokens.warning, style = MaterialTheme.typography.bodySmall) }
 }
 
 @Composable private fun Party(role: String, name: String?, document: String?, missing: String, notes: List<String> = emptyList()) {

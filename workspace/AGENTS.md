@@ -82,7 +82,7 @@ Por decisão do usuário em 22/12/2026, toda proposta de implementação no Coal
 
 ## Avaliação de implementações — Danna Scully
 
-Por decisão do usuário em 22/12/2026, toda implementação no Coala recebe, ao terminar, uma avaliação da agente `scully` (`.claude/agents/scully.md` e `.codex/agents/scully.toml`), sem novo pedido. A sessão principal entrega a ela pedido, critérios, revisão e verificações; quem implementou não se avalia. O relatório vai para `/Users/imated/Desktop/EVAL/Coala One`, com a nota humana em branco para o usuário preencher. Informe o caminho ao concluir. A avaliação não substitui Doc Brown, Velma, Trinity ou o CI, nem autoriza commit ou publicação. Se o perfil não carregar, declare a avaliação pendente.
+Por decisão do usuário em 22/12/2026, toda implementação no Coala recebe, ao terminar, uma avaliação da agente `scully` (`.claude/agents/scully.md` e `.codex/agents/scully.toml`), sem novo pedido. A sessão principal entrega a ela pedido, critérios, revisão e verificações; quem implementou não se avalia. Siga o perfil oficial da Scully para o destino do parecer novo, o índice único e os complementos. A nota humana fica em branco para o usuário preencher. Informe o caminho ao concluir. A avaliação não substitui Doc Brown, Velma, Trinity ou o CI, nem autoriza commit ou publicação. Se o perfil não carregar, declare a avaliação pendente.
 
 ## Evolução das instruções dos agentes
 

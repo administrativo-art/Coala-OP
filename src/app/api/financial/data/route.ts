@@ -3,6 +3,7 @@ import { secureRoute } from "@/lib/security/secure-route.server";
 import { employeeRoute } from "@/lib/security/employee-route.server";
 import { NextResponse } from "next/server";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
+import { pepperEvidenceHeaders, pepperEvidencePairSchema, pepperEvidenceView } from "@/features/financial/inbox/pepper-recurring-evidence-contract";
 import {
   canReadFinancialPath,
   resolveFinancialPermissions,
@@ -21,6 +22,24 @@ export const GET = secureRoute(employeeRoute(
   "GET", "/api/financial/data", "financial.data.get",
   actor => actor.isDefaultAdmin || actor.permissions.financial.view,
 ), async ({ security, request }) => {
+  if (request.nextUrl.searchParams.get("view") === pepperEvidenceView) {
+    const { canReadPepperRecurringEvidence, readPepperRecurringEvidence } = await import("@/features/financial/inbox/pepper-recurring-evidence.server");
+    if (!canReadPepperRecurringEvidence(security.actor)) {
+      throw new AppError({ code: "PEPPER_EVIDENCE_DENIED", kind: "AUTHORIZATION", reportable: false });
+    }
+    const pair = pepperEvidencePairSchema.safeParse({
+      previousId: request.headers.get(pepperEvidenceHeaders.previous),
+      currentId: request.headers.get(pepperEvidenceHeaders.current),
+    });
+    if (!pair.success || request.nextUrl.searchParams.size !== 1) {
+      throw new AppError({ code: "PEPPER_EVIDENCE_INVALID", kind: "VALIDATION", reportable: false });
+    }
+    const evidence = await readPepperRecurringEvidence(security.actor, pair.data).catch(() => {
+      throw new AppError({ code: "PEPPER_EVIDENCE_UNAVAILABLE", kind: "TRANSIENT_EXTERNAL", httpStatus: 503 });
+    });
+    if (!evidence) throw new AppError({ code: "PEPPER_EVIDENCE_DENIED", kind: "AUTHORIZATION", reportable: false });
+    return NextResponse.json(evidence, { headers: { "Cache-Control": "private, no-store" } });
+  }
   if (request.nextUrl.searchParams.get("view") === "inter-statement-review") {
     const conflicts = request.nextUrl.searchParams.get("conflicts") === "counts";
     if ([...request.nextUrl.searchParams].length !== (conflicts ? 2 : 1)) {

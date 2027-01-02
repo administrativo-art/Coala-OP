@@ -1,6 +1,19 @@
 import { PaymentCliError } from "./payment-cli-transport";
+import { pepperEvidenceHeaders, pepperEvidencePairSchema, pepperEvidenceView } from "../../src/features/financial/inbox/pepper-recurring-evidence-contract";
 
 type RecordValue = Record<string, unknown>;
+
+export function pepperEvidenceRequest(previousId: string, currentId: string) {
+  const pair = pepperEvidencePairSchema.safeParse({ previousId, currentId });
+  if (!pair.success) throw new PaymentCliError("Informe dois identificadores de cobrança válidos e distintos.");
+  return {
+    path: `/api/financial/data?view=${pepperEvidenceView}`,
+    headers: {
+      [pepperEvidenceHeaders.previous]: pair.data.previousId,
+      [pepperEvidenceHeaders.current]: pair.data.currentId,
+    },
+  };
+}
 
 export function paymentReadPath(input: {
   command: string; query?: string; view?: string; cursor?: string; collection?: string; id?: string;
