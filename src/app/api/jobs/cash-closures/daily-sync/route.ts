@@ -6,6 +6,8 @@ import { CASH_CLOSURE_TIMEZONE, shiftClosureDate, todayInClosureTimezone } from 
 import { listCashClosureKioskDocuments } from "@/features/financial/cash-closures/kiosks.server";
 import { DAILY_CONFERENCE_LIMITS, runDailyCashConferences } from "@/features/financial/cash-closures/daily-conference.server";
 import { beginCashSyncAttempt, CASH_SYNC_RECOVERY_LIMIT, DISCOVERY_KIOSK_ID, finishCashSyncAttempt, listDueCashSyncUnits, seedCashSyncUnits } from "@/features/financial/cash-closures/daily-sync-attempts.server";
+import { cashClosureAlertDate, type CashClosureMonitorMode } from "@/features/financial/cash-closures/final-alert";
+import { readCashClosureVerification, verifyCashClosureDay } from "@/features/financial/cash-closures/final-alert.server";
 import { AppError, reportSystemError } from "@/lib/observability";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { defineSecurityContract } from "@/lib/security/route-contract";
@@ -19,14 +21,14 @@ const ROUTE = "/api/jobs/cash-closures/daily-sync";
 const schema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
   const parsed = Date.parse(`${value}T00:00:00Z`);
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value && value <= todayInClosureTimezone();
-}).optional(), mode: z.enum(["daily", "recover"]).optional() }).strict()
-  .refine(value => value.mode !== "recover" || value.date === undefined);
+}).optional(), mode: z.enum(["daily", "recover", "verify", "watch"]).optional() }).strict()
+  .refine(value => value.mode === undefined || value.mode === "daily" || value.date === undefined);
 type JobContext = { params: Promise<Record<string, never>> };
 const contract = defineSecurityContract({ schemaVersion: 1, id: "jobs.cash-closure.daily-conference", version: 1,
   surface: { method: "POST", path: ROUTE }, exposure: "internal-service", identity: { kind: "service-job", service: "cash-closure-scheduler" },
   authorization: { kind: "custom", strategy: "cash-closure-job-secret" }, resourceScope: { kind: "workspace" },
   input: { kind: "schema", schema: "jobs.cash-closure.daily", unknownFields: "reject" }, effects: { mode: "external", audit: "server-authoritative" }, errorExposure: "sanitized" });
-const enforcer = defineSecurityEnforcer<NextRequest, JobContext, unknown, { service: string }, { date: string; mode: "daily" | "recover" | "explicit" }, { workspaceId: string }>({
+const enforcer = defineSecurityEnforcer<NextRequest, JobContext, unknown, { service: string }, { date: string; mode: "daily" | "recover" | "explicit" | CashClosureMonitorMode }, { workspaceId: string }>({
   id: "cash-closure-daily-job-v1", guarantees: ["authenticated-service", "authorization:cash-closure-job-secret", "workspace-scoped", "input-validated", "fields-allowlisted", "server-authoritative-audit"],
   async enforce({ request }) {
     const expected = process.env.CASH_CLOSURE_JOB_SECRET?.trim() ?? "";
@@ -40,6 +42,14 @@ const enforcer = defineSecurityEnforcer<NextRequest, JobContext, unknown, { serv
 });
 export const POST = secureRoute({ contract, enforcer }, async ({ security, observation, request }) => {
   const startedAt = new Date().toISOString(), { date, mode } = security.input, { workspaceId } = security.resource;
+  if (mode === "verify" || mode === "watch") {
+    const now = new Date(startedAt);
+    const target = cashClosureAlertDate(now, mode);
+    if (!target) return NextResponse.json({ state: "outside_window" }, { status: 409 });
+    const result = mode === "verify" ? await verifyCashClosureDay(workspaceId, target, now)
+      : await readCashClosureVerification(workspaceId, target);
+    return NextResponse.json(result, { status: result.state === "waiting" ? 503 : 200 });
+  }
   // A blocked 06:00 request may never reach the handler to create discovery.
   const started = new Date(startedAt);
   const recoverYesterday = mode === "recover" && date >= "2026-12-20"

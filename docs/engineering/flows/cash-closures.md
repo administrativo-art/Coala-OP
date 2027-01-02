@@ -287,3 +287,9 @@ A reabertura autorizada usa somente a projeção válida do operador alvo. A tra
 A projeção pendente fica em `pdvOperatorReviewSources`, com acesso direto por chave interna e limite de 750 kB por operador. A API de leitura fornece um identificador opaco da versão aplicada. A tela usa o identificador exibido antes de salvar o rascunho e o servidor confere a versão de novo na finalização. A auditoria automática também valida a versão que leu. Cada aprovação resolve apenas a pendência daquele operador. O alerta do dia permanece enquanto houver alteração em revisão.
 
 Em uma revisão com operador aberto, **Ressincronizar** recupera cupons, movimentos e conferência oficial pelo POST `/api/financial/cash-closures/sync` com `recoverPdvReview: true`. O servidor exige a permissão `resync` e confirma o escopo e a revisão ativa antes de aplicar os dados. Essa chamada mantém as aprovações dos demais operadores e preserva os pré-vínculos do aplicativo para o fluxo de conciliação. A resposta traz a versão reaplicada para nova conferência e aprovação.
+
+### Aviso após a última recuperação do caixa
+
+O verificador das 23h12 de Belém lê a descoberta e o estado atual de cada unidade para a data de fechamento do dia anterior. Uma recuperação concluída antes da leitura evita o e-mail. Se ainda houver uma execução com prazo válido, o verificador volta a tentar. Descoberta incompleta, unidade sem configuração ou fechamento pendente após o prazo entram no aviso, com data, unidade, motivo e link para o Financeiro.
+
+O resultado fica em `cashClosureJobRuns`. Um agendamento separado, às 23h35, avisa o Financeiro quando não consegue comprovar que o verificador rodou, inclusive se o servidor não responder. O provedor de e-mail recebe uma chave de idempotência por dia e tipo de aviso. A rotina usa o segredo do job e é restrita ao projeto de produção no envio. A verificação não reexecuta o PDV nem corrige dados de fechamento.
