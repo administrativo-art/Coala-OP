@@ -5,6 +5,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-safety.mjs';
 
+import { signInToDashboard } from '../support/dashboard-login';
 import { E2E_USER } from '../support/global-setup';
 
 const MONTH_NAMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -37,10 +38,8 @@ test('perfil somente Ponto conserva calendário e etapas sem consultar a folha',
         counts: { adjustments: 0, absences: 0, shiftSwaps: 0 }, truncated: false, can: { close: false, reopen: false }, organizationEnabled: false } });
   });
   try {
-    await page.goto('/login'); await page.getByLabel('E-mail').fill(email); await page.getByLabel('Senha').fill(password);
-    await page.getByRole('button', { name: 'Entrar no sistema' }).click();
-    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
-    await page.goto('/dashboard/dp/fechamento');
+    await signInToDashboard(page, { email, password });
+    await page.goto('/dashboard/dp/fechamento', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Fechamento mensal' })).toBeVisible();
     await page.getByRole('button', { name: new RegExp(`^${month.slice(0, 4)} ·`) }).click();
     await page.getByRole('button', { name: cardName(month) }).click();
@@ -375,12 +374,7 @@ async function proveOrganizationClosure(page: Page, testInfo: TestInfo, month: s
     closedAt: closed ? `${month}-28T12:00:00.000Z` : null, finalizedAt: null, pending: counts,
     people: [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', days: own, pending: 0, awaiting }] });
 
-  await page.goto('/login', { waitUntil: 'domcontentloaded' });
-  await page.getByLabel('E-mail').fill(E2E_USER.email);
-  await page.getByLabel('Senha').fill(E2E_USER.password);
-  await page.getByRole('button', { name: 'Entrar no sistema' }).click();
-  await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
-  await expect(page.getByRole('button', { name: 'Notificações' })).toBeVisible({ timeout: 90_000 });
+  await signInToDashboard(page, E2E_USER);
 
   // Respostas simuladas do servidor: travas, recortes e permissões são cobertos nos testes de integração.
   await page.route('**/api/dp/time-recording/**', (route) => {

@@ -5,6 +5,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import sharp from 'sharp';
 import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-safety.mjs';
+import { signInToDashboard } from '../support/dashboard-login';
 import { E2E_STOCK_MIN } from '../support/global-setup';
 import { composeStatementSchema, confirmRubricSchema, payrollFinanceHandoffSchema, payrollStaffActionSchema, releasePayrollPreviewSchema, reviewReceiptSchema, sendPayrollCycleSchema, sendReceiptCorrectionsSchema, statementPersonReviewSchema } from '../../../src/features/dp/payroll-cycle/model';
 
@@ -341,11 +342,8 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     return route.fulfill({ status: 500, json: { error: 'Rota não simulada no ensaio de UI' } });
   });
   try {
-    await page.goto('/login');
-    await page.getByLabel('E-mail').fill(email); await page.getByLabel('Senha').fill(password);
-    await page.getByRole('button', { name: 'Entrar no sistema' }).click();
-    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
-    await page.goto('/dashboard/dp/fechamento');
+    await signInToDashboard(page, { email, password });
+    await page.goto('/dashboard/dp/fechamento', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Folha regional' })).toBeVisible();
     await page.getByLabel('Competência').fill('2026-11');
     await expect(page.getByRole('heading', { name: 'Regionais da competência' })).toBeVisible();
@@ -633,10 +631,8 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     return route.fulfill({ status: 500, json: { error: 'Rota não simulada no ensaio de UI' } });
   });
   try {
-    await page.goto('/login'); await page.getByLabel('E-mail').fill(email); await page.getByLabel('Senha').fill(password);
-    await page.getByRole('button', { name: 'Entrar no sistema' }).click();
-    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
-    await page.goto('/dashboard/dp/fechamento');
+    await signInToDashboard(page, { email, password });
+    await page.goto('/dashboard/dp/fechamento', { waitUntil: 'domcontentloaded' });
     await page.getByLabel('Competência').fill('2026-11');
     await page.getByRole('button', { name: /Regional Demo/ }).first().click();
     await openArea(page, 'Fechamento da folha', 'Recibos');

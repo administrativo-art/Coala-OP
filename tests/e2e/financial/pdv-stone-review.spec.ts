@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
+import { signInToDashboard } from "../support/dashboard-login";
 import { E2E_USER } from "../support/global-setup";
 import { assertFirestoreEmulatorSafety } from "../../helpers/firestore-emulator-safety.mjs";
 import { latestPublishedDate } from "../../../src/features/financial/receivables/period-review";
@@ -84,6 +85,7 @@ test("PDV × Stone API enforces admin, bounded input, official unit mapping and 
 });
 
 test("calendar presents monthly cards, late reopening and a larger month view", async ({ page }) => {
+  test.setTimeout(240_000);
   assertFirestoreEmulatorSafety({ projectId: "demo-coala-e2e" });
   const app = getApps().find(a => a.name === "pdv-stone-calendar-e2e")
     ?? initializeApp({ projectId: "demo-coala-e2e" }, "pdv-stone-calendar-e2e");
@@ -115,12 +117,8 @@ test("calendar presents monthly cards, late reopening and a larger month view", 
       reviewedBy: "e2e", closedAt: null, closedBy: null,
       reopenedAt: `${publishedThrough}T13:01:00.000Z`, reopenedReason: "source_changed" });
 
-    await page.goto("/login");
-    await page.getByLabel("E-mail").fill(E2E_USER.email);
-    await page.getByLabel("Senha").fill(E2E_USER.password);
-    await page.getByRole("button", { name: "Entrar no sistema" }).click();
-    await expect(page.getByRole("button", { name: "Entrar no sistema" })).toBeHidden();
-    await page.goto(`/dashboard/financial/sales-reconciliation?mapping=${mappingId}&stoneCode=${stoneCode}`);
+    await signInToDashboard(page, E2E_USER);
+    await page.goto(`/dashboard/financial/sales-reconciliation?mapping=${mappingId}&stoneCode=${stoneCode}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Visão anual" })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByLabel(`${Number(publishedThrough.slice(8))}: Fechado`)).toBeVisible();
     await expect(page.getByLabel(`${Number(reopenedDate.slice(8))}: Reaberto por informação tardia`)).toBeVisible();

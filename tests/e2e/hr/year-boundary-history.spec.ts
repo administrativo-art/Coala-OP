@@ -1,25 +1,17 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 
 import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-safety.mjs';
+import { signInToDashboard } from '../support/dashboard-login';
 import { E2E_STOCK_MIN, E2E_USER } from '../support/global-setup';
 
 const history = [
   { competence: '2026-11', title: 'Novembro de 2026' },
   { competence: '2026-12', title: 'Dezembro de 2026' },
 ];
-
-async function signIn(page: Page, { email, password }: { email: string; password: string }) {
-  await page.goto('/login', { waitUntil: 'domcontentloaded' });
-  await page.getByLabel('E-mail').fill(email);
-  await page.getByLabel('Senha').fill(password);
-  await page.getByRole('button', { name: 'Entrar no sistema' }).click();
-  await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 90_000 });
-  await expect(page.getByRole('button', { name: 'Notificações' })).toBeVisible({ timeout: 90_000 });
-}
 
 test('P17 histórico · PDV × Stone confere novembro e dezembro e reflete fechamento e reabertura', async ({ page }) => {
   test.setTimeout(240_000);
@@ -66,7 +58,7 @@ test('P17 histórico · PDV × Stone confere novembro e dezembro e reflete fecha
     return route.fulfill({ json: { from, through, records } });
   });
 
-  await signIn(page, E2E_USER);
+  await signInToDashboard(page, E2E_USER);
   for (const { competence, title } of history) {
     const query = new URLSearchParams({ mapping: mapping.id, stoneCode: mapping.stoneCodes[0], year: '2026' });
     await page.goto(`/dashboard/financial/sales-reconciliation?${query}`, { waitUntil: 'domcontentloaded' });
@@ -139,7 +131,7 @@ test('P17 histórico · Folha de novembro e dezembro reflete o fechamento e a re
       return route.fulfill({ json: { cycle: null, stale: false } });
     });
 
-    await signIn(page, { email, password });
+    await signInToDashboard(page, { email, password });
     await page.goto('/dashboard/dp/fechamento', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Folha regional' })).toBeVisible({ timeout: 60_000 });
     for (const { competence } of history) {
