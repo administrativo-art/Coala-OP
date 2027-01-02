@@ -32,5 +32,11 @@ test('escolhe o dia anterior em Belém depois da recuperação das 23h', () => {
 test('o vigilante alerta quando falta a prova de execução do verificador', () => {
   assert.equal(cashClosureWatchNeedsAlert(undefined, '2027-01-01'), true);
   assert.equal(cashClosureWatchNeedsAlert({ date: '2026-12-31', state: 'healthy' }, '2027-01-01'), true);
-  assert.equal(cashClosureWatchNeedsAlert({ date: '2027-01-01', state: 'pending' }, '2027-01-01'), false);
+  assert.equal(cashClosureWatchNeedsAlert({ date: '2027-01-01', state: 'healthy' }, '2027-01-01'), false);
+});
+
+
+test('uma pendência registrada sem aceite do provedor continua visível ao vigilante', () => {
+  assert.equal(cashClosureWatchNeedsAlert({ date: '2027-01-01', state: 'pending' }, '2027-01-01'), true);
+  assert.equal(cashClosureWatchNeedsAlert({ date: '2027-01-01', state: 'pending', deliveryAcceptedAt: '2027-01-03T02:17:00Z' }, '2027-01-01'), false);
 });

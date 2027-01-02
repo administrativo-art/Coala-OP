@@ -1,6 +1,6 @@
 import { CASH_CLOSURE_TIMEZONE, shiftClosureDate, todayInClosureTimezone } from './date';
 
-export type CashClosureMonitorMode = 'verify' | 'watch';
+export type CashClosureMonitorMode = 'verify' | 'watch' | 'ack';
 type Unit = { id: string; name: string; configured: boolean };
 type Checkpoint = { status?: string; nextAttemptAt?: string; reason?: string | null };
 type Issue = { unit: string; code: string };
@@ -12,7 +12,7 @@ const clock = new Intl.DateTimeFormat('en-GB', {
 
 export function cashClosureAlertDate(now: Date, mode: CashClosureMonitorMode) {
   const time = clock.format(now);
-  const earliest = mode === 'verify' ? '23:12' : '23:35';
+  const earliest = mode === 'watch' ? '23:35' : '23:12';
   return time >= earliest ? shiftClosureDate(todayInClosureTimezone(now), -1) : null;
 }
 
@@ -35,6 +35,8 @@ export function assessCashClosureDay(units: Unit[], checkpoints: Array<Checkpoin
   return issues.length ? { state: 'pending', issues } : { state: 'healthy' };
 }
 
-export function cashClosureWatchNeedsAlert(checkpoint: { date?: string; state?: string } | undefined, date: string) {
-  return checkpoint?.date !== date || !['healthy', 'pending'].includes(checkpoint.state ?? '');
+export function cashClosureWatchNeedsAlert(checkpoint: { date?: string; state?: string; deliveryAcceptedAt?: string } | undefined, date: string) {
+  if (checkpoint?.date !== date) return true;
+  if (checkpoint.state === 'healthy') return false;
+  return checkpoint.state !== 'pending' || !Number.isFinite(Date.parse(checkpoint.deliveryAcceptedAt ?? ''));
 }

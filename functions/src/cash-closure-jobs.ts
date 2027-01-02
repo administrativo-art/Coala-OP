@@ -41,7 +41,8 @@ export const cashClosureSyncRecovery = onSchedule({
 
 type FinalCheckReply = {
   date: string;
-  state: 'healthy' | 'pending' | 'verified' | 'missing';
+  state: 'healthy' | 'pending' | 'verified' | 'missing' | 'delivery_pending' | 'acknowledged';
+  deliveryConfirmed?: boolean;
   checkedAt?: string;
   issues?: Array<{ unit: string; code: string }>;
 };
@@ -55,7 +56,7 @@ function finalCheckDate(now: Date, mode: 'verify' | 'watch') {
   return day.toISOString().slice(0, 10);
 }
 
-async function fetchFinalCheck(mode: 'verify' | 'watch', date: string): Promise<FinalCheckReply> {
+async function fetchFinalCheck(mode: 'verify' | 'watch' | 'ack', date: string): Promise<FinalCheckReply> {
   const response = await fetch(jobUrl.value(), {
     method: 'POST', signal: AbortSignal.timeout(20000),
     headers: { Authorization: `Bearer ${jobSecret.value()}`, 'Content-Type': 'application/json' },
@@ -63,8 +64,8 @@ async function fetchFinalCheck(mode: 'verify' | 'watch', date: string): Promise<
   });
   if (!response.ok) throw new Error(`Verificação do caixa respondeu HTTP ${response.status}.`);
   const result = await response.json() as FinalCheckReply;
-  const allowed = mode === 'verify' ? ['healthy', 'pending'] : ['verified', 'missing'];
-  if (result.date !== date || !allowed.includes(result.state) || (result.state === 'pending' && (!result.issues?.length || !Number.isFinite(Date.parse(result.checkedAt ?? ''))))) {
+  const allowed = mode === 'verify' ? ['healthy', 'pending'] : mode === 'watch' ? ['verified', 'missing', 'delivery_pending'] : ['acknowledged'];
+  if (result.date !== date || !allowed.includes(result.state) || ((result.state === 'pending' || result.state === 'delivery_pending') && (!result.issues?.length || !Number.isFinite(Date.parse(result.checkedAt ?? ''))))) {
     throw new Error('Resposta da verificação do caixa sem confirmação.');
   }
   return result;
@@ -113,12 +114,20 @@ async function runCashClosureMonitor(mode: 'verify' | 'watch') {
   if (!date) throw new Error('Fora da janela de verificação do caixa.');
   if (mode === 'verify') {
     const result = await fetchFinalCheck(mode, date);
-    if (result.state === 'pending') await sendCashClosureNotice(date, mode, result);
+    if (result.state === 'pending' && !result.deliveryConfirmed) {
+      await sendCashClosureNotice(date, 'verify', result);
+      await fetchFinalCheck('ack', date);
+    }
     return;
   }
   // The independent watchdog can notify even when the verifier or its backend is unavailable.
   const result = await fetchFinalCheck(mode, date).catch(() => null);
-  if (result?.state !== 'verified') await sendCashClosureNotice(date, mode);
+  if (result?.state === 'delivery_pending') {
+    await sendCashClosureNotice(date, 'verify', result);
+    await fetchFinalCheck('ack', date);
+  } else if (result?.state !== 'verified') {
+    await sendCashClosureNotice(date, mode);
+  }
 }
 
 const monitorOptions = {

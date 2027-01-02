@@ -12,7 +12,24 @@ function verificationRef(workspaceId: string, date: string) {
 
 export async function readCashClosureVerification(workspaceId: string, date: string) {
   const stored = (await verificationRef(workspaceId, date).get()).data();
-  return { date, state: cashClosureWatchNeedsAlert(stored, date) ? 'missing' : 'verified' };
+  if (!cashClosureWatchNeedsAlert(stored, date)) return { date, state: 'verified' as const };
+  if (stored?.date === date && stored.state === 'pending' && stored.firstIssues?.length
+    && Number.isFinite(Date.parse(stored.firstPendingAt))) {
+    return { date, state: 'delivery_pending' as const, checkedAt: stored.firstPendingAt, issues: stored.firstIssues };
+  }
+  return { date, state: 'missing' as const };
+}
+
+export async function acknowledgeCashClosureNotice(workspaceId: string, date: string, now: Date) {
+  const ref = verificationRef(workspaceId, date);
+  return financialDbAdmin.runTransaction(async transaction => {
+    const stored = (await transaction.get(ref)).data();
+    if (stored?.date !== date || !['healthy', 'pending'].includes(stored.state)) return { date, state: 'missing' as const };
+    if (stored.state === 'pending' && !stored.deliveryAcceptedAt) {
+      transaction.update(ref, { deliveryAcceptedAt: now.toISOString() });
+    }
+    return { date, state: 'acknowledged' as const };
+  });
 }
 
 export async function verifyCashClosureDay(workspaceId: string, date: string, now: Date) {
@@ -39,6 +56,6 @@ export async function verifyCashClosureDay(workspaceId: string, date: string, no
       date, workspaceId, type: 'cash_closure_final_check', state: assessed.state, checkedAt,
       ...(assessed.state === 'pending' && { firstPendingAt: timestamp, firstIssues: issues }),
     }, { merge: true });
-    return { date, state: assessed.state, checkedAt: timestamp, issues };
+    return { date, state: assessed.state, checkedAt: timestamp, issues, deliveryConfirmed: !!previous.get('deliveryAcceptedAt') };
   });
 }
