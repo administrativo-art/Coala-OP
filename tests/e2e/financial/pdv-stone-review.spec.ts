@@ -102,7 +102,7 @@ test("calendar presents monthly cards, late reopening and a larger month view", 
   const reopened = financial.collection("dailySalesReviews").doc("pdv-calendar-e2e-reopened");
   try {
     await mapping.set({ workspaceId: "coala", kioskId, accountId: "pdv-calendar-e2e-account",
-      stoneCodes: [stoneCode], terminalIds: [], status: "active", validFrom: `${publishedThrough.slice(0, 4)}-01-01`, validTo: null });
+      stoneCodes: [stoneCode], terminalIds: [], status: "active", validFrom: `${reopenedDate.slice(0, 4)}-01-01`, validTo: null });
     await closed.set({ schemaVersion: 1, workspaceId: "coala", kioskId, mappingId,
       accountId: "pdv-calendar-e2e-account", stoneCode, referenceDate: publishedThrough, pdvFilialId: "999",
       status: "closed", revision: 1, sourceFingerprint: "a".repeat(64), summary,
@@ -120,15 +120,31 @@ test("calendar presents monthly cards, late reopening and a larger month view", 
     await signInToDashboard(page, E2E_USER);
     await page.goto(`/dashboard/financial/sales-reconciliation?mapping=${mappingId}&stoneCode=${stoneCode}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Visão anual" })).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByLabel(`${Number(publishedThrough.slice(8))}: Fechado`)).toBeVisible();
-    await expect(page.getByLabel(`${Number(reopenedDate.slice(8))}: Reaberto por informação tardia`)).toBeVisible();
-    const label = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" })
-      .format(new Date(`${publishedThrough.slice(0, 7)}-01T12:00:00.000Z`));
-    const visibleLabel = label.charAt(0).toUpperCase() + label.slice(1);
-    await page.getByRole("article").filter({ hasText: visibleLabel }).getByRole("link", { name: "Abrir calendário do mês" }).click();
-    await expect(page.getByRole("heading", { name: visibleLabel })).toBeVisible();
-    await expect(page.getByLabel(`${publishedThrough}: Fechado`)).toBeVisible();
-    await expect(page.getByLabel(`${reopenedDate}: Reaberto por informação tardia`)).toBeVisible();
+    const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
+    const statuses = [
+      { date: publishedThrough, label: "Fechado" },
+      { date: reopenedDate, label: "Reaberto por informação tardia" },
+    ];
+    for (const { date, label } of statuses) {
+      const year = date.slice(0, 4);
+      const calendarYear = page.getByRole("navigation", { name: "Ano do calendário PDV × Stone" });
+      if (year !== publishedThrough.slice(0, 4)) {
+        await calendarYear.getByRole("link", { name: "Ano anterior" }).click();
+      }
+      await expect(calendarYear).toContainText(year);
+      const formatted = monthFormat.format(new Date(`${date}T12:00:00.000Z`));
+      const monthTitle = formatted.charAt(0).toUpperCase() + formatted.slice(1);
+      const monthCard = page.getByRole("article").filter({
+        has: page.getByRole("heading", { name: monthTitle, exact: true }),
+      });
+      await expect(monthCard.getByLabel(`${Number(date.slice(8))}: ${label}`, { exact: true })).toBeVisible();
+      await monthCard.getByRole("link", { name: "Abrir calendário do mês" }).click();
+      await expect(page.getByRole("heading", { name: monthTitle, exact: true })).toBeVisible();
+      await expect(page.getByLabel(`${date}: ${label}`, { exact: true })).toBeVisible();
+      if (date === publishedThrough) {
+        await page.getByRole("link", { name: "Visão anual" }).click();
+      }
+    }
   } finally {
     await Promise.all([mapping.delete(), closed.delete(), reopened.delete()]);
   }
