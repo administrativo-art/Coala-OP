@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessCashClosureDay, cashClosureAlertDate, cashClosureWatchNeedsAlert } from '../../src/features/financial/cash-closures/final-alert';
+import { assessCashClosureDay, cashClosureAlertDate, cashClosureWatchNeedsAlert, completeCashClosureNotice } from '../../src/features/financial/cash-closures/final-alert';
 
 const afterRecovery = new Date('2027-01-03T02:12:00Z');
 const unit = { id: 'a', name: 'Unidade A', configured: true };
@@ -39,4 +39,14 @@ test('o vigilante alerta quando falta a prova de execução do verificador', () 
 test('uma pendência registrada sem aceite do provedor continua visível ao vigilante', () => {
   assert.equal(cashClosureWatchNeedsAlert({ date: '2027-01-01', state: 'pending' }, '2027-01-01'), true);
   assert.equal(cashClosureWatchNeedsAlert({ date: '2027-01-01', state: 'pending', deliveryAcceptedAt: '2027-01-03T02:17:00Z' }, '2027-01-01'), false);
+});
+
+
+test('não registra aceite quando um provedor simulado recusa o envio', async () => {
+  const calls: string[] = [];
+  const mark = async () => { calls.push('accepted'); };
+  await assert.rejects(completeCashClosureNotice(async () => { calls.push('send'); throw new Error('HTTP 503 simulado'); }, mark));
+  assert.deepEqual(calls, ['send']);
+  await completeCashClosureNotice(async () => { calls.push('send'); }, mark);
+  assert.deepEqual(calls, ['send', 'send', 'accepted']);
 });

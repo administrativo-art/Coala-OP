@@ -1,6 +1,6 @@
 import { CASH_CLOSURE_TIMEZONE, shiftClosureDate, todayInClosureTimezone } from './date';
 
-export type CashClosureMonitorMode = 'verify' | 'watch' | 'ack';
+export type CashClosureMonitorMode = 'verify' | 'watch';
 type Unit = { id: string; name: string; configured: boolean };
 type Checkpoint = { status?: string; nextAttemptAt?: string; reason?: string | null };
 type Issue = { unit: string; code: string };
@@ -39,4 +39,10 @@ export function cashClosureWatchNeedsAlert(checkpoint: { date?: string; state?: 
   if (checkpoint?.date !== date) return true;
   if (checkpoint.state === 'healthy') return false;
   return checkpoint.state !== 'pending' || !Number.isFinite(Date.parse(checkpoint.deliveryAcceptedAt ?? ''));
+}
+
+
+export async function completeCashClosureNotice(send: () => Promise<void>, recordAccepted: () => Promise<void>) {
+  await send();
+  await recordAccepted();
 }

@@ -39,13 +39,7 @@ export const cashClosureSyncRecovery = onSchedule({
 }, async () => runCashClosureSync("recover"));
 
 
-type FinalCheckReply = {
-  date: string;
-  state: 'healthy' | 'pending' | 'verified' | 'missing' | 'delivery_pending' | 'acknowledged';
-  deliveryConfirmed?: boolean;
-  checkedAt?: string;
-  issues?: Array<{ unit: string; code: string }>;
-};
+type FinalCheckReply = { date: string; state: 'healthy' | 'pending' | 'verified' | 'missing' };
 
 function finalCheckDate(now: Date, mode: 'verify' | 'watch') {
   const clock = new Intl.DateTimeFormat('en-GB', { timeZone: alertZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -56,7 +50,7 @@ function finalCheckDate(now: Date, mode: 'verify' | 'watch') {
   return day.toISOString().slice(0, 10);
 }
 
-async function fetchFinalCheck(mode: 'verify' | 'watch' | 'ack', date: string): Promise<FinalCheckReply> {
+async function fetchFinalCheck(mode: 'verify' | 'watch', date: string): Promise<FinalCheckReply> {
   const response = await fetch(jobUrl.value(), {
     method: 'POST', signal: AbortSignal.timeout(20000),
     headers: { Authorization: `Bearer ${jobSecret.value()}`, 'Content-Type': 'application/json' },
@@ -64,46 +58,23 @@ async function fetchFinalCheck(mode: 'verify' | 'watch' | 'ack', date: string): 
   });
   if (!response.ok) throw new Error(`Verificação do caixa respondeu HTTP ${response.status}.`);
   const result = await response.json() as FinalCheckReply;
-  const allowed = mode === 'verify' ? ['healthy', 'pending'] : mode === 'watch' ? ['verified', 'missing', 'delivery_pending'] : ['acknowledged'];
-  if (result.date !== date || !allowed.includes(result.state) || ((result.state === 'pending' || result.state === 'delivery_pending') && (!result.issues?.length || !Number.isFinite(Date.parse(result.checkedAt ?? ''))))) {
-    throw new Error('Resposta da verificação do caixa sem confirmação.');
-  }
+  const allowed = mode === 'verify' ? ['healthy', 'pending'] : ['verified', 'missing'];
+  if (result.date !== date || !allowed.includes(result.state)) throw new Error('Resposta da verificação do caixa sem confirmação.');
   return result;
 }
 
-const issueLabels: Record<string, string> = {
-  DISCOVERY_MISSING: 'descoberta de unidades não comprovada',
-  COALA_CATALOG_UNAVAILABLE: 'catálogo do PDV indisponível',
-  COALA_NO_ELIGIBLE_UNITS: 'nenhuma unidade elegível encontrada',
-  COALA_UNIT_UNCONFIGURED: 'unidade sem vínculo configurado no PDV',
-  CLOSURE_PENDING: 'fechamento ainda pendente',
-  ATTEMPT_LEASE_EXPIRED: 'última tentativa interrompida após o prazo',
-  REGISTER_OPEN: 'PDV ainda indica caixa aberto',
-  OFFICIAL_CONFERENCE_MISSING: 'conferência oficial ausente',
-  PDV_UNAVAILABLE: 'PDV indisponível',
-  SOURCE_INCOMPLETE: 'dados de origem incompletos',
-  PERSISTED_IMPORT_INCOMPLETE: 'importação incompleta',
-  COALA_APP_BRIDGE_PENDING: 'vínculo de origem ainda não comprovado',
-};
-
-async function sendCashClosureNotice(date: string, mode: 'verify' | 'watch', result?: FinalCheckReply) {
-  const subject = mode === 'watch' ? 'Coala One • Verificação do caixa sem confirmação'
-    : 'Coala One • Fechamento do caixa pendente';
-  const checkedAt = result?.checkedAt ? new Intl.DateTimeFormat('pt-BR', {
-    timeZone: alertZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(new Date(result.checkedAt)) : '';
-  const detail = mode === 'watch'
-    ? 'O monitor das 23h35 de Belém não conseguiu confirmar a execução do verificador das 23h12.'
-    : [`A verificação das ${checkedAt} de Belém encontrou as seguintes pendências após a última recuperação.`,
-      ...(result?.issues ?? []).map(issue => `${issue.unit} — ${issueLabels[issue.code] ?? 'pendência na sincronização'}.`)].join('\n');
+async function sendCashClosureWatchNotice(date: string) {
   const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST', signal: AbortSignal.timeout(20000),
+    method: 'POST', signal: AbortSignal.timeout(20_000),
     headers: { Authorization: `Bearer ${resendApiKey.value()}`, 'Content-Type': 'application/json',
-      'Idempotency-Key': `coala-cash-closure-${mode}-${date}` },
-    body: JSON.stringify({ from: 'Coala One <relatorios@coalashakes.com>', to: ['administrativo@coalashakes.com'], subject,
-      text: `Fechamento de ${date}.\n${detail}\nResponsável: Financeiro Coala.\nConsulte https://op.coalashakes.com/dashboard/financial/cash-closures` }),
+      'Idempotency-Key': `coala-cash-closure-watch-${date}` },
+    body: JSON.stringify({
+      from: 'Coala One <relatorios@coalashakes.com>', to: ['administrativo@coalashakes.com'],
+      subject: 'Coala One • Verificação do caixa sem confirmação',
+      text: `Fechamento de ${date}. O monitor das 23h35 de Belém não conseguiu confirmar a execução do verificador ou a conclusão do aviso de pendência.\nResponsável: Financeiro Coala.\nConsulte https://op.coalashakes.com/dashboard/financial/cash-closures`,
+    }),
   });
-  if (!response.ok) throw new Error(`Provedor do aviso de caixa respondeu HTTP ${response.status}.`);
+  if (!response.ok) throw new Error(`Provedor da vigilância do caixa respondeu HTTP ${response.status}.`);
 }
 
 async function runCashClosureMonitor(mode: 'verify' | 'watch') {
@@ -113,21 +84,12 @@ async function runCashClosureMonitor(mode: 'verify' | 'watch') {
   const date = finalCheckDate(new Date(), mode);
   if (!date) throw new Error('Fora da janela de verificação do caixa.');
   if (mode === 'verify') {
-    const result = await fetchFinalCheck(mode, date);
-    if (result.state === 'pending' && !result.deliveryConfirmed) {
-      await sendCashClosureNotice(date, 'verify', result);
-      await fetchFinalCheck('ack', date);
-    }
+    await fetchFinalCheck(mode, date);
     return;
   }
   // The independent watchdog can notify even when the verifier or its backend is unavailable.
   const result = await fetchFinalCheck(mode, date).catch(() => null);
-  if (result?.state === 'delivery_pending') {
-    await sendCashClosureNotice(date, 'verify', result);
-    await fetchFinalCheck('ack', date);
-  } else if (result?.state !== 'verified') {
-    await sendCashClosureNotice(date, mode);
-  }
+  if (result?.state !== 'verified') await sendCashClosureWatchNotice(date);
 }
 
 const monitorOptions = {
