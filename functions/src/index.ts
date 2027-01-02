@@ -35,6 +35,7 @@ export { stoneSalesReviewScheduler } from './stone-sales-review-job.js';
 export { onTermination, lgpdScheduledCleanup } from './rh/termination.js';
 export { checkFieldMapConsistency } from './rh/propagation.js';
 export { cashClosureDailySync, cashClosureSyncRecovery } from './cash-closure-jobs.js';
+export { cashClosureFinalCheck, cashClosureFinalWatch } from './cash-closure-monitor.js';
 export { cashAuditDaily } from './cash-audit-job.js';
 export { cashClosureSummaryWritten, cashClosureSummaryReinforcement } from './cash-closure-summaries.js';
 export { interCobrancaReconciliation } from './inter-cobranca-jobs.js';
