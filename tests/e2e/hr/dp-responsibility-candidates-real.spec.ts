@@ -18,6 +18,9 @@ test('perfil de Coberturas sem diretório carrega candidatos reais e salva Contr
   const coverageId = createHash('sha256').update(`coala:payslips:unit_group:${E2E_STOCK_MIN.cdGroupId}`).digest('hex');
   const coverage = db.collection('dp_responsibilityCoverages').doc(coverageId);
   const audit = db.collection('dp_responsibilityCoverageAudit').doc(`${coverageId}_1`);
+  const scheduleId = createHash('sha256').update(`coala:schedules:unit_group:${E2E_STOCK_MIN.cdGroupId}`).digest('hex');
+  const schedule = db.collection('dp_responsibilityCoverages').doc(scheduleId);
+  const scheduleAudit = db.collection('dp_responsibilityCoverageAudit').doc(`${scheduleId}_1`);
   await auth.createUser({ uid, email, password });
   await auth.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
   await Promise.all([
@@ -28,23 +31,53 @@ test('perfil de Coberturas sem diretório carrega candidatos reais e salva Contr
       unitAccessScope: 'selected', unitAccessUnitIds: [E2E_STOCK_MIN.cdUnitId],
       profileCompliance: { status: 'complete', policyVersion: 1 } }),
   ]);
+  let releaseSchedules!: () => void;
+  const schedulesGate = new Promise<void>((resolve) => { releaseSchedules = resolve; });
+  let markSchedulesRequested!: () => void;
+  const schedulesRequested = new Promise<void>((resolve) => { markSchedulesRequested = resolve; });
+  const schedulesList = '**/api/dp/responsibility-coverages?activity=schedules';
   try {
-    await page.goto('/login?next=%2Fdashboard%2Fsettings%3Fdepartment%3Dpessoal%26tab%3Dresponsibility-coverage');
+    await page.route(schedulesList, async (route) => {
+      markSchedulesRequested();
+      await schedulesGate;
+      await route.continue();
+    });
+    const destination = '/dashboard/settings?department=pessoal&tab=responsibility-coverage';
+    await page.goto(`/login?next=${encodeURIComponent(destination)}`, { waitUntil: 'domcontentloaded' });
     await page.getByLabel('E-mail').fill(email);
     await page.getByLabel('Senha').fill(password);
     await page.getByRole('button', { name: 'Entrar no sistema' }).click();
     await expect(page).toHaveURL(/tab=responsibility-coverage/, { timeout: 180_000 });
+    await schedulesRequested;
     await page.getByRole('button', { name: 'Contracheques' }).click();
-    await page.getByText('Grupo CD E2E').click();
-    await expect(page.locator('[data-ui="side-panel"]')).toBeVisible();
-    await page.getByRole('button', { name: 'Adicionar nível' }).click();
+    await expect(page.getByText('Grupo CD E2E', { exact: true })).toBeVisible();
+    // A lista antiga responde antes de o usuário abrir o grupo de Contracheques.
+    const schedulesResponse = page.waitForResponse(schedulesList);
+    releaseSchedules();
+    const response = await schedulesResponse;
+    expect(response.ok()).toBe(true);
+    expect(await response.finished()).toBeNull();
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await page.getByText('Grupo CD E2E', { exact: true }).click();
+    const panel = page.locator('[data-ui="side-panel"]');
+    await panel.getByRole('button', { name: 'Adicionar nível' }).click();
     await page.getByPlaceholder('Selecione até 20 pessoas').click();
     await expect(page.locator(`[data-value="${E2E_USER.uid}"]`)).toContainText('Administrador E2E');
     await page.locator(`[data-value="${E2E_USER.uid}"]`).click();
-    await page.getByRole('button', { name: 'Ativar cobertura' }).click();
+    const saveRequest = page.waitForRequest((request) =>
+      request.method() === 'PUT' && new URL(request.url()).pathname === '/api/dp/responsibility-coverages');
+    await panel.getByRole('button', { name: 'Ativar cobertura' }).click();
+    expect((await saveRequest).postDataJSON()).toMatchObject({
+      activity: 'payslips', scope: { kind: 'unit_group', id: E2E_STOCK_MIN.cdGroupId }, expectedVersion: 0,
+    });
     await expect.poll(async () => (await coverage.get()).get('state')).toBe('active');
     expect((await coverage.get()).get('levels')).toEqual([{ kind: 'people', personIds: [E2E_USER.uid] }]);
+    expect((await schedule.get()).exists).toBe(false);
+    await expect(panel.getByRole('button', { name: 'Salvar cobertura ativa' })).toBeVisible();
   } finally {
-    await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete(), coverage.delete(), audit.delete()]);
+    releaseSchedules();
+    await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete(), coverage.delete(), audit.delete(), schedule.delete(), scheduleAudit.delete()]);
   }
 });
