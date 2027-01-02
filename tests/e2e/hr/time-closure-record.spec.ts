@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -357,15 +357,14 @@ test('Fechamento do ponto: mês aberto e fechado abrem no registro da pessoa; a 
   expect(alertCalls).not.toContain(closedMonth);
 });
 
-test('Fechamento por organização: escolher a organização, dias de quem mudou, fechar e reabrir só ela', async ({ page }, testInfo) => {
+async function proveOrganizationClosure(page: Page, testInfo: TestInfo, month: string) {
   test.setTimeout(420_000);
-  const month = monthsAgo(2);
   const date = (day: number) => `${month}-${String(day).padStart(2, '0')}`;
   const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
   const days = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => date(from + index));
   const people = [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', adjustments: [], absences: [], shiftSwaps: [] }];
   const counts = { adjustments: 0, absences: 0, shiftSwaps: 0 };
-  const sent: Array<{ method: string; body: Record<string, unknown> }> = [];
+  const sent: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
   let firstClosed = false;
   let released = false;
   // Simula um mês fechado ainda sem apuração no banco de horas: abrir a tela não pode gravá-la.
@@ -381,6 +380,7 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   await page.getByLabel('Senha').fill(E2E_USER.password);
   await page.getByRole('button', { name: 'Entrar no sistema' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
+  await expect(page.getByRole('button', { name: 'Notificações' })).toBeVisible({ timeout: 90_000 });
 
   // Respostas simuladas do servidor: travas, recortes e permissões são cobertos nos testes de integração.
   await page.route('**/api/dp/time-recording/**', (route) => {
@@ -389,7 +389,7 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     if (url.pathname.endsWith('/closures')) {
       if (method === 'POST' && route.request().postDataJSON()?.action === 'closeOrganization') {
-        sent.push({ method, body: route.request().postDataJSON() });
+        sent.push({ method, url: route.request().url(), body: route.request().postDataJSON() });
         firstClosed = true;
         return json({ organization: { status: 'closed', version: 1 }, timeBank: { total: 0, generated: 0, failures: [] } });
       }
@@ -407,7 +407,7 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
       return json({ competence: month, closure: null, people, pending: counts, counts, truncated: false, can: { close: true, reopen: true }, organizationEnabled: true, organizationStatuses: {} });
     }
     if (/\/closures\/\d{4}-\d{2}$/.test(url.pathname) && method === 'PATCH') {
-      sent.push({ method, body: route.request().postDataJSON() });
+      sent.push({ method, url: route.request().url(), body: route.request().postDataJSON() });
       firstClosed = false;
       return json({ organization: { status: 'open', version: 1 }, cancellations: { requested: 2, cancelled: 1, failed: 1 } });
     }
@@ -495,4 +495,19 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   await page.getByRole('button', { name: 'Reabrir organização' }).last().click();
   await expect(page.getByText(/1 de 2 envio\(s\) sem assinatura cancelado\(s\)/)).toBeVisible();
   expect(sent[1]).toMatchObject({ method: 'PATCH', body: { action: 'reopen', organizationKey: 'org:norte-e2e', expectedVersion: 1 } });
-});
+  expect(new URL(sent[1].url).pathname).toBe(`/api/dp/time-recording/closures/${month}`);
+  await expect(page.getByText('Ponto aberto', { exact: true })).toBeVisible();
+}
+
+const organizationClosureTitle = 'Fechamento por organização: escolher a organização, dias de quem mudou, fechar e reabrir só ela';
+const organizationClosureScenarios = [
+  { month: monthsAgo(2), title: organizationClosureTitle },
+  { month: '2026-11', title: `${organizationClosureTitle} · P17 histórico novembro` },
+  { month: '2026-12', title: `${organizationClosureTitle} · P17 histórico dezembro` },
+];
+
+for (const { month, title } of organizationClosureScenarios) {
+  test(title, async ({ page }, testInfo) => {
+    await proveOrganizationClosure(page, testInfo, month);
+  });
+}
