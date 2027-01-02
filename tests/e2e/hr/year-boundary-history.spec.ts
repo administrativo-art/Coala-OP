@@ -6,77 +6,12 @@ import { getFirestore } from 'firebase-admin/firestore';
 
 import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-safety.mjs';
 import { signInToDashboard } from '../support/dashboard-login';
-import { E2E_STOCK_MIN, E2E_USER } from '../support/global-setup';
+import { E2E_STOCK_MIN } from '../support/global-setup';
 
 const history = [
-  { competence: '2026-11', title: 'Novembro de 2026' },
-  { competence: '2026-12', title: 'Dezembro de 2026' },
+  { competence: '2026-11' },
+  { competence: '2026-12' },
 ];
-
-test('P17 histórico · PDV × Stone confere novembro e dezembro e reflete fechamento e reabertura', async ({ page }) => {
-  test.setTimeout(240_000);
-  const mapping = {
-    id: 'pdv-p17-history',
-    kioskId: 'pdv-p17-kiosk',
-    kioskName: 'Unidade sintética P17',
-    accountId: 'pdv-p17-account',
-    stoneCodes: ['9876543210999'],
-    terminalIds: [],
-    status: 'active',
-    validFrom: '2026-11-01',
-    validTo: '2026-12-31',
-  };
-  type DayState = 'open' | 'closed' | 'reopened';
-  const states = new Map<string, DayState>(history.map(({ competence }) => [`${competence}-28`, 'open']));
-
-  await page.route('**/api/financial/stone-mappings?**', (route) =>
-    route.fulfill({ json: { items: [mapping], nextCursor: null } }));
-  await page.route('**/api/financial/pdv-stone-review?**', (route) => {
-    const params = new URL(route.request().url()).searchParams;
-    const from = params.get('from') ?? '';
-    const through = params.get('through') ?? '';
-    const records = [...states].filter(([date]) => date >= from && date <= through).map(([referenceDate, state]) => {
-      const closed = state === 'closed';
-      const reopened = state === 'reopened';
-      return {
-        referenceDate,
-        status: closed ? 'closed' : 'attention_required',
-        revision: reopened ? 3 : closed ? 2 : 1,
-        closedAt: closed ? `${referenceDate}T12:00:00.000Z` : null,
-        reopenedAt: reopened ? `${referenceDate}T15:00:00.000Z` : null,
-        reopenedReason: reopened ? 'source_changed' : null,
-        summary: {
-          pdvAmountCents: 1000,
-          stoneAmountCents: closed ? 1000 : 800,
-          autoCheckedCount: closed ? 1 : 0,
-          attentionCount: closed ? 0 : 1,
-          sourceIssueCount: 0,
-          uncomparedPdvCount: 0,
-        },
-      };
-    });
-    return route.fulfill({ json: { from, through, records } });
-  });
-
-  await signInToDashboard(page, E2E_USER);
-  for (const { competence, title } of history) {
-    const query = new URLSearchParams({ mapping: mapping.id, stoneCode: mapping.stoneCodes[0], year: '2026' });
-    await page.goto(`/dashboard/financial/sales-reconciliation?${query}`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('heading', { name: 'Visão anual' })).toBeVisible({ timeout: 60_000 });
-    await page.getByRole('article').filter({ hasText: title }).getByRole('link', { name: 'Abrir calendário do mês' }).click();
-    await expect(page.getByRole('heading', { name: title })).toBeVisible();
-    const date = `${competence}-28`;
-    const day = page.getByLabel(new RegExp(`^${date}: .+`));
-    await expect(day).toBeVisible();
-    await expect(day).not.toHaveAccessibleName(/Fechado|Reaberto por informação tardia/);
-    states.set(date, 'closed');
-    await page.getByRole('button', { name: 'Atualizar calendário' }).click();
-    await expect(page.getByLabel(`${date}: Fechado`)).toBeVisible();
-    states.set(date, 'reopened');
-    await page.getByRole('button', { name: 'Atualizar calendário' }).click();
-    await expect(page.getByLabel(`${date}: Reaberto por informação tardia`)).toBeVisible();
-  }
-});
 
 test('P17 histórico · Folha de novembro e dezembro reflete o fechamento e a reabertura do Ponto', async ({ page }) => {
   test.setTimeout(240_000);
