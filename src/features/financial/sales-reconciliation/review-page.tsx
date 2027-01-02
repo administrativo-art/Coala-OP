@@ -16,7 +16,7 @@ import { InfoPopover } from "@/components/ui/info-popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { CatalogPage, MappingView } from "../agent/configuration";
 import type { DailySalesApiResult } from "./review-state";
-import { buildSalesReviewYear, type DailySalesCalendarRecord, type SalesReviewCalendarResponse } from "./review-calendar";
+import { buildSalesReviewYear, salesReviewCalendarWindow, salesReviewCalendarYear, type DailySalesCalendarRecord, type SalesReviewCalendarResponse } from "./review-calendar";
 import { SalesReviewCalendarView } from "./review-calendar-view";
 import type { ReconciliationSalesChannel, SalesMatchFact, SuggestedSalesReconciliationCase } from "./types";
 import { CaseDetailPanel, StatusBadge } from "./review-case-panel";
@@ -60,9 +60,10 @@ function SideCell({ ids, facts, missing }: { ids: string[]; facts: Map<string, S
   </div>;
 }
 
-export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMappingId = "", initialStoneCode = "", calendarToday, publishedThrough }: {
+export function SalesReviewPage({ initialDate = "", initialMonth = "", initialYear = "", initialMappingId = "", initialStoneCode = "", calendarToday, publishedThrough }: {
   initialDate?: string;
   initialMonth?: string;
+  initialYear?: string;
   initialMappingId?: string;
   initialStoneCode?: string;
   calendarToday: string;
@@ -71,7 +72,6 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
   const { isDefaultAdmin, users, authenticatedUser } = useAuth({ directory: true });
   const api = useAuthenticatedApi();
   const router = useRouter();
-  const year = Number(calendarToday.slice(0, 4));
   const [mappings, setMappings] = useState<MappingView[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -79,6 +79,9 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
   const [code, setCode] = useState(initialStoneCode);
   const [date, setDate] = useState(initialDate);
   const [month, setMonth] = useState(initialMonth);
+  const year = salesReviewCalendarYear(publishedThrough, month || date || initialYear);
+  const currentYear = Number(calendarToday.slice(0, 4));
+  const { from: calendarFrom, through: calendarPublishedThrough, calendarThrough } = salesReviewCalendarWindow(year, publishedThrough, calendarToday);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [calendarBusy, setCalendarBusy] = useState(false);
@@ -140,20 +143,20 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
       calendarActive.current?.abort();
       return;
     }
-    const from = `${year}-01-01`;
-    if (from > publishedThrough) return;
+    const from = calendarFrom, through = calendarPublishedThrough;
+    if (from > through) return;
     const controller = new AbortController();
     calendarActive.current?.abort();
     calendarActive.current = controller;
     setCalendarBusy(true);
     setCalendarError("");
     const query = new URLSearchParams({ resource: "calendar", kioskId: mapping.kioskId,
-      mappingId: mapping.id, stoneCode: code, from, through: publishedThrough });
+      mappingId: mapping.id, stoneCode: code, from, through });
     void api<SalesReviewCalendarResponse>(`/api/financial/pdv-stone-review?${query}`, { signal: controller.signal })
       .then(data => {
         if (controller.signal.aborted) return;
-        if (data.from !== from || data.through !== publishedThrough
-          || data.records.some(record => record.referenceDate < from || record.referenceDate > publishedThrough)) {
+        if (data.from !== from || data.through !== through
+          || data.records.some(record => record.referenceDate < from || record.referenceDate > through)) {
           throw new AuthenticatedApiError("A resposta do calendário não corresponde ao período selecionado.", 409, null);
         }
         setCalendarRecords(data.records);
@@ -169,7 +172,7 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
       controller.abort();
       if (calendarActive.current === controller) calendarActive.current = null;
     };
-  }, [api, code, date, isDefaultAdmin, mapping, publishedThrough, year, calendarRefreshVersion]);
+  }, [api, code, date, isDefaultAdmin, mapping, calendarFrom, calendarPublishedThrough, calendarRefreshVersion]);
 
   useEffect(() => {
     if (!isDefaultAdmin || !mapping || !code || !date) {
@@ -229,10 +232,10 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
     year,
     records: calendarRecords,
     publishedThrough,
-    calendarThrough: calendarToday,
+    calendarThrough,
     validFrom: mapping.validFrom,
     validTo: mapping.validTo,
-  }) : [], [calendarRecords, calendarToday, mapping, publishedThrough, year]);
+  }) : [], [calendarRecords, calendarThrough, mapping, publishedThrough, year]);
   const view = useMemo(() => filterCases(allCases ?? [], { channel, caseFilter, kind: kindFilter }), [allCases, channel, caseFilter, kindFilter]);
   const facts = useMemo(() => new Map<string, SalesMatchFact>([...(result?.pdvFacts ?? []), ...(result?.stoneSales ?? [])].map(fact => [fact.id, fact])), [result]);
   const { rows } = view;
@@ -283,9 +286,10 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
   }
 
   const busy = catalogBusy || reviewBusy;
-  const selectionHref = ({ nextDate = "", nextMonth = "", mappingId = selected, stoneCode = code }: {
+  const selectionHref = ({ nextDate = "", nextMonth = "", nextYear = year, mappingId = selected, stoneCode = code }: {
     nextDate?: string;
     nextMonth?: string;
+    nextYear?: number;
     mappingId?: string;
     stoneCode?: string;
   } = {}) => {
@@ -294,6 +298,7 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
     if (stoneCode) params.set("stoneCode", stoneCode);
     if (nextDate) params.set("date", nextDate);
     else if (nextMonth) params.set("month", nextMonth);
+    else params.set("year", String(nextYear));
     const query = params.toString();
     return `/dashboard/financial/sales-reconciliation${query ? `?${query}` : ""}`;
   };
@@ -507,6 +512,13 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
       <button type="button" onClick={() => void load()} className="inline-flex h-[34px] items-center gap-1.5 rounded-[10px] border border-ds-alert-border bg-white px-3 text-xs font-bold text-ds-alert-ink"><RefreshCw className="h-3.5 w-3.5" />Atualizar vínculos</button>
     </div> : null}
 
+    {!date && !month && <nav aria-label="Ano do calendário PDV × Stone" className="flex items-center gap-3">
+      {year > 2000 && year > Number(mapping?.validFrom?.slice(0, 4) || 2000)
+        ? <Button asChild variant="outline" size="sm"><Link href={selectionHref({ nextYear: year - 1 })}>Ano anterior</Link></Button> : null}
+      <span className="text-sm font-semibold">{year}</span>
+      {year < currentYear
+        ? <Button asChild variant="outline" size="sm"><Link href={selectionHref({ nextYear: year + 1 })}>Ano seguinte</Link></Button> : null}
+    </nav>}
     {!date ? <SalesReviewCalendarView
       months={calendarMonths}
       selectedMonth={month || null}

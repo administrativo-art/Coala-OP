@@ -33,6 +33,7 @@ import { alertsByPerson, closureAutoOpen, closureBankAutoGeneration, closureMont
 import { ClosurePayrollCard } from "./closure-payroll-card";
 import { ClosureSidebar, type ClosureSidebarGroup } from "./closure-sidebar";
 import { closureReadScopeKey, currentClosureRead, type ScopedClosureRead } from "./closure-read-scope";
+import { previousClosureCompetence } from "./closure-person-record-model";
 import { ClosureYearOverview, competenceLabel, pendingOfPerson, useOrganizationOf, NO_ORGANIZATION } from "./closure-year-overview";
 import type { OrganizationOverview } from "./organization-overview";
 import { daysLabel, organizationBlocked, organizationLabel, organizationOptions } from "./organization-screen-model";
@@ -66,16 +67,12 @@ const SHIFT_SWAP_STATUS: Record<string, string> = { pending: "Pendente", awaitin
 const dateBR = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
 const timeOf = (value: string) => value.slice(11, 16);
 const whenBR = (value: string | null) => value ? `${dateBR(value)} ${timeOf(value)}` : "—";
-function previousCompetence() {
-  const now = new Date();
-  const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  return date.toISOString().slice(0, 7);
-}
+
 
 /** Fechamento do ponto por competência: declaração por pessoa, bloqueio com pedido pendente, versão e reabertura. */
 
 export function CompetenceClosureSection({ firebaseUser, people, payrollGrants }: { firebaseUser: FirebaseUser | null; people: Array<{ id: string; email?: string | null; username?: string; avatarUrl?: string; color?: string; jobRoleName?: string; employmentRelationshipType?: string | null; unitId?: string | null; employerUnitId?: string | null }>; payrollGrants?: NonNullable<PermissionSet["dp"]["payroll"]>; }) {
-  const [competence, setCompetence] = useState(previousCompetence);
+  const [competence, setCompetence] = useState(() => previousClosureCompetence(new Date()));
   const [activeStage, setActiveStage] = useState<PayrollMacroStage>("point");
   const [payrollVisited, setPayrollVisited] = useState(false);
   const [cycleStatus, setCycleStatus] = useState<string | null>(null);

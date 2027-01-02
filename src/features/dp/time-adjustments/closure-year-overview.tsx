@@ -8,6 +8,7 @@ import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 import { useDP } from "@/components/dp-context";
 
 import type { ClosurePerson } from "./closure-core";
+import { closureBusinessDate, previousClosureCompetence } from "./closure-person-record-model";
 import { organizationLabel } from "./organization-screen-model";
 
 export const MONTH_NAMES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
@@ -65,9 +66,9 @@ export function ClosureYearOverview({ firebaseUser, people, organization, onOpen
   onOpen: (competence: string) => void;
 }) {
   const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentCompetence = now.toISOString().slice(0, 7);
-  const [year, setYear] = useState(currentYear);
+  const currentCompetence = closureBusinessDate(now).slice(0, 7);
+  const currentYear = Number(currentCompetence.slice(0, 4));
+  const [year, setYear] = useState(() => Number(previousClosureCompetence(now).slice(0, 4)));
   const [months, setMonths] = useState<Record<string, MonthState>>({});
   const organizationOf = useOrganizationOf(people);
   const { units, unitOrganizations } = useDP();
@@ -90,7 +91,7 @@ export function ClosureYearOverview({ firebaseUser, people, organization, onOpen
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         {years.map((value) => (
-          <button key={value} type="button" onClick={() => setYear(value)}
+          <button key={value} type="button" aria-pressed={value === year} onClick={() => setYear(value)}
             className={cn("flex h-[34px] items-center gap-2 rounded-[11px] border px-[15px] text-[13.5px] font-extrabold transition-colors",
               value === year ? "border-ds-ink bg-ds-ink text-white" : "border-ds-border bg-ds-surface text-ds-ink-2 hover:bg-ds-neutral-bg")}>
             {value}<span className="text-[11px] font-extrabold opacity-60">· {value === currentYear ? "atual" : "encerrado"}</span>

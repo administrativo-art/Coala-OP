@@ -100,6 +100,8 @@ const child = spawn(
     "auth,firestore",
     process.argv.includes('--quiz')
       ? 'npm run test:e2e:playwright -- tests/e2e/quiz.spec.ts'
+      : process.argv.includes('--year-boundary')
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/pdv-stone-review.spec.ts tests/e2e/hr/dp-payroll-ui.spec.ts tests/e2e/hr/time-closure-record.spec.ts tests/e2e/hr/year-boundary-history.spec.ts --retries=0 --grep "calendar presents monthly cards|perfil somente Ponto conserva calendário|Fechamento por organização:|operador só de folha percorre contato|recibos independentes|P17 histórico"'
       : payrollPortalOnly
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-portal-ui.spec.ts tests/e2e/hr/dp-payroll-portal-journey.spec.ts'
       : process.argv.includes('--data-demand-returns')

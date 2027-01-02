@@ -1,6 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
+import { signInToDashboard } from "../support/dashboard-login";
 import { E2E_USER } from "../support/global-setup";
 import { assertFirestoreEmulatorSafety } from "../../helpers/firestore-emulator-safety.mjs";
 import { latestPublishedDate } from "../../../src/features/financial/receivables/period-review";
@@ -83,7 +84,21 @@ test("PDV × Stone API enforces admin, bounded input, official unit mapping and 
   }
 });
 
+async function openCalendarMonth(page: Page, month: string, title: string) {
+  const monthCard = page.getByRole("article").filter({
+    has: page.getByRole("heading", { name: title, exact: true }),
+  });
+  await expect(async () => {
+    if (new URL(page.url()).searchParams.get("month") !== month) {
+      await monthCard.getByRole("link", { name: "Abrir calendário do mês" }).click({ timeout: 5_000 });
+    }
+    await expect(page).toHaveURL((url) => url.searchParams.get("month") === month, { timeout: 5_000 });
+    await expect(page.getByRole("heading", { name: title, exact: true, level: 2 })).toBeVisible({ timeout: 6_000 });
+  }).toPass({ timeout: 60_000 });
+}
+
 test("calendar presents monthly cards, late reopening and a larger month view", async ({ page }) => {
+  test.setTimeout(240_000);
   assertFirestoreEmulatorSafety({ projectId: "demo-coala-e2e" });
   const app = getApps().find(a => a.name === "pdv-stone-calendar-e2e")
     ?? initializeApp({ projectId: "demo-coala-e2e" }, "pdv-stone-calendar-e2e");
@@ -100,7 +115,7 @@ test("calendar presents monthly cards, late reopening and a larger month view", 
   const reopened = financial.collection("dailySalesReviews").doc("pdv-calendar-e2e-reopened");
   try {
     await mapping.set({ workspaceId: "coala", kioskId, accountId: "pdv-calendar-e2e-account",
-      stoneCodes: [stoneCode], terminalIds: [], status: "active", validFrom: `${publishedThrough.slice(0, 4)}-01-01`, validTo: null });
+      stoneCodes: [stoneCode], terminalIds: [], status: "active", validFrom: `${reopenedDate.slice(0, 4)}-01-01`, validTo: null });
     await closed.set({ schemaVersion: 1, workspaceId: "coala", kioskId, mappingId,
       accountId: "pdv-calendar-e2e-account", stoneCode, referenceDate: publishedThrough, pdvFilialId: "999",
       status: "closed", revision: 1, sourceFingerprint: "a".repeat(64), summary,
@@ -115,23 +130,102 @@ test("calendar presents monthly cards, late reopening and a larger month view", 
       reviewedBy: "e2e", closedAt: null, closedBy: null,
       reopenedAt: `${publishedThrough}T13:01:00.000Z`, reopenedReason: "source_changed" });
 
-    await page.goto("/login");
-    await page.getByLabel("E-mail").fill(E2E_USER.email);
-    await page.getByLabel("Senha").fill(E2E_USER.password);
-    await page.getByRole("button", { name: "Entrar no sistema" }).click();
-    await expect(page.getByRole("button", { name: "Entrar no sistema" })).toBeHidden();
-    await page.goto(`/dashboard/financial/sales-reconciliation?mapping=${mappingId}&stoneCode=${stoneCode}`);
+    await signInToDashboard(page, E2E_USER);
+    await page.goto(`/dashboard/financial/sales-reconciliation?mapping=${mappingId}&stoneCode=${stoneCode}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Visão anual" })).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByLabel(`${Number(publishedThrough.slice(8))}: Fechado`)).toBeVisible();
-    await expect(page.getByLabel(`${Number(reopenedDate.slice(8))}: Reaberto por informação tardia`)).toBeVisible();
-    const label = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" })
-      .format(new Date(`${publishedThrough.slice(0, 7)}-01T12:00:00.000Z`));
-    const visibleLabel = label.charAt(0).toUpperCase() + label.slice(1);
-    await page.getByRole("article").filter({ hasText: visibleLabel }).getByRole("link", { name: "Abrir calendário do mês" }).click();
-    await expect(page.getByRole("heading", { name: visibleLabel })).toBeVisible();
-    await expect(page.getByLabel(`${publishedThrough}: Fechado`)).toBeVisible();
-    await expect(page.getByLabel(`${reopenedDate}: Reaberto por informação tardia`)).toBeVisible();
+    const monthFormat = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
+    const statuses = [
+      { date: publishedThrough, label: "Fechado" },
+      { date: reopenedDate, label: "Reaberto por informação tardia" },
+    ];
+    for (const { date, label } of statuses) {
+      const year = date.slice(0, 4);
+      const calendarYear = page.getByRole("navigation", { name: "Ano do calendário PDV × Stone" });
+      if (year !== publishedThrough.slice(0, 4)) {
+        await calendarYear.getByRole("link", { name: "Ano anterior" }).click();
+      }
+      await expect(calendarYear).toContainText(year);
+      const formatted = monthFormat.format(new Date(`${date}T12:00:00.000Z`));
+      const monthTitle = formatted.charAt(0).toUpperCase() + formatted.slice(1);
+      const monthCard = page.getByRole("article").filter({
+        has: page.getByRole("heading", { name: monthTitle, exact: true }),
+      });
+      await expect(monthCard.getByLabel(`${Number(date.slice(8))}: ${label}`, { exact: true })).toBeVisible();
+      await openCalendarMonth(page, date.slice(0, 7), monthTitle);
+      await expect(page.getByLabel(`${date}: ${label}`, { exact: true })).toBeVisible();
+      if (date === publishedThrough) {
+        await page.getByRole("link", { name: "Visão anual" }).click();
+      }
+    }
   } finally {
     await Promise.all([mapping.delete(), closed.delete(), reopened.delete()]);
+  }
+});
+
+test('P17 histórico · PDV × Stone confere novembro e dezembro e reflete fechamento e reabertura', async ({ page }) => {
+  test.setTimeout(240_000);
+  const mapping = {
+    id: 'pdv-p17-history',
+    kioskId: 'pdv-p17-kiosk',
+    kioskName: 'Unidade sintética P17',
+    accountId: 'pdv-p17-account',
+    stoneCodes: ['9876543210999'],
+    terminalIds: [],
+    status: 'active',
+    validFrom: '2026-11-01',
+    validTo: '2026-12-31',
+  };
+  type DayState = 'open' | 'closed' | 'reopened';
+  const history = [
+    { competence: '2026-11', title: 'Novembro de 2026' },
+    { competence: '2026-12', title: 'Dezembro de 2026' },
+  ];
+  const states = new Map<string, DayState>(history.map(({ competence }) => [`${competence}-28`, 'open']));
+
+  await page.route('**/api/financial/stone-mappings?**', (route) =>
+    route.fulfill({ json: { items: [mapping], nextCursor: null } }));
+  await page.route('**/api/financial/pdv-stone-review?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const from = params.get('from') ?? '';
+    const through = params.get('through') ?? '';
+    const records = [...states].filter(([date]) => date >= from && date <= through).map(([referenceDate, state]) => {
+      const closed = state === 'closed';
+      const reopened = state === 'reopened';
+      return {
+        referenceDate,
+        status: closed ? 'closed' : 'attention_required',
+        revision: reopened ? 3 : closed ? 2 : 1,
+        closedAt: closed ? `${referenceDate}T12:00:00.000Z` : null,
+        reopenedAt: reopened ? `${referenceDate}T15:00:00.000Z` : null,
+        reopenedReason: reopened ? 'source_changed' : null,
+        summary: {
+          pdvAmountCents: 1000,
+          stoneAmountCents: closed ? 1000 : 800,
+          autoCheckedCount: closed ? 1 : 0,
+          attentionCount: closed ? 0 : 1,
+          sourceIssueCount: 0,
+          uncomparedPdvCount: 0,
+        },
+      };
+    });
+    return route.fulfill({ json: { from, through, records } });
+  });
+
+  await signInToDashboard(page, E2E_USER);
+  for (const { competence, title } of history) {
+    const query = new URLSearchParams({ mapping: mapping.id, stoneCode: mapping.stoneCodes[0], year: '2026' });
+    await page.goto(`/dashboard/financial/sales-reconciliation?${query}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'Visão anual' })).toBeVisible({ timeout: 60_000 });
+    await openCalendarMonth(page, competence, title);
+    const date = `${competence}-28`;
+    const day = page.getByLabel(new RegExp(`^${date}: .+`));
+    await expect(day).toBeVisible();
+    await expect(day).not.toHaveAccessibleName(/Fechado|Reaberto por informação tardia/);
+    states.set(date, 'closed');
+    await page.getByRole('button', { name: 'Atualizar calendário' }).click();
+    await expect(page.getByLabel(`${date}: Fechado`)).toBeVisible();
+    states.set(date, 'reopened');
+    await page.getByRole('button', { name: 'Atualizar calendário' }).click();
+    await expect(page.getByLabel(`${date}: Reaberto por informação tardia`)).toBeVisible();
   }
 });

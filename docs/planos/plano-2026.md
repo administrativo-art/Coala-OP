@@ -80,6 +80,8 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 ## Publicados com pendência
 
 ### Ponto, DP e folha
+
+- **Virada do ano (P17).** A seleção de competência no Ponto e na Folha segue a data civil do fechamento. Novembro e dezembro continuam acessíveis. Os critérios de conferência, fechamento e reabertura são os mesmos.
 - [Jornada](plano-jornada-fechamento-rh.md) e [REP-P](plano-rep-p-controle-de-ponto.md): parecer jurídico, INPI e atestados, piloto e offline em aparelho, aditivo e aviso, saída do Bizneo, liquidação do banco de horas.
 - [Fechamento do ponto e hora extra](plano-fechamento-ponto-politica-hora-extra.md): noturno desligado, participação restrita, dúvidas jurídicas do banco.
 - [Folha](plano-fechamento-mensal-folha.md): assinaturas presas, recusa pela Autentique sem documento tarjado, lembrete, disponibilização após Pix; recibo corrigido aguarda contador e advogado.
