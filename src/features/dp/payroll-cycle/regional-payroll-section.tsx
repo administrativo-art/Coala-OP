@@ -19,6 +19,7 @@ import type { PermissionSet } from "@/types";
 import { PayrollMacroStages, type PayrollMacroStage } from "./payroll-macro-stages";
 import { PayrollConversationQueue } from "./payroll-conversation-queue";
 import { PayrollTrackingPanel } from "./payroll-tracking-panel";
+import { previousClosureCompetence } from "../time-adjustments/closure-person-record-model";
 import { competenceLabel } from "../time-adjustments/closure-year-overview";
 import { sortByTitle } from "@/lib/sort-by-title";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -65,7 +66,7 @@ type ReceivedSource = { sourceId: string; channel?: string; filename: string | n
 const RECEIPTS_VIEWS = ["receipts", "payment", "documents"] as const;
 const isReceiptsView = (stage: PayrollMacroStage): stage is typeof RECEIPTS_VIEWS[number] => (RECEIPTS_VIEWS as readonly string[]).includes(stage);
 const issueLabel: Record<string, string> = { identity_or_page_incomplete: "Identidade ou página incompleta", no_lines: "Sem rubricas", line_incomplete: "Rubrica incompleta", line_requires_source_rule: "Rubrica sem regra de conferência aprovada", total_unclassified_or_duplicate: "Total sem classificação ou duplicado", totals_inconsistent_or_missing: "Totais ausentes ou inconsistentes", base_incomplete: "Base incompleta", source_warning: "Alerta da fonte" };
-function previousCompetence() { const now = new Date(); return new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 1)).toISOString().slice(0, 7); }
+
 function query(path: string, values: Record<string, string | number | undefined>) {
   const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== undefined) params.set(key, String(value)); });
   return `${path}?${params}`;
@@ -75,7 +76,7 @@ export function RegionalPayrollSection({ firebaseUser, grants, externalContext, 
   externalContext?: { competence: string; region: Region }; stage?: PayrollMacroStage; onStageChange?: (stage: PayrollMacroStage) => void; onCycleStatus?: (status: string | null) => void;
   /** Só para quem pode fechar o ponto: gera o PDF do fechamento na hora e registra o download. */
   closingPdf?: () => Promise<void> }) {
-  const [competence, setCompetence] = useState(externalContext?.competence ?? previousCompetence);
+  const [competence, setCompetence] = useState(() => externalContext?.competence ?? previousClosureCompetence(new Date()));
   const [regions, setRegions] = useState<Region[]>([]);
   const [regionCursor, setRegionCursor] = useState<string | null>(null);
   const [selectedRegion, setRegion] = useState<Region | null>(externalContext?.region ?? null);
