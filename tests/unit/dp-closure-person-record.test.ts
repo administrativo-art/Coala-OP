@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import {
   alertsByPerson, applyAutomaticAbsences, automaticAbsenceDates, closureDayRow, closureDayStatus, closureMonthEnded, closureRecordHours, closureRecordIndicators,
-  closureTrailProblemDays, firstPersonToOpen, type ClosureDayRow,
+  closureTrailProblemDays, firstPersonToOpen, closureBusinessDate, previousClosureCompetence, type ClosureDayRow,
 } from '../../src/features/dp/time-adjustments/closure-person-record-model';
 import type { DayView } from '../../src/features/dp/rep-p/day-model';
 import type { AdjustmentView } from '../../src/features/dp/time-adjustments/types';
@@ -164,4 +164,19 @@ test('intervalo calculado fica OK no mês aberto e no fechado sem resolver outro
   assert.equal(row({ ...value, suppressedBreakMinutes: undefined }, { closedInterval: 42 }).kind, 'clear');
   assert.equal(row(value, { closedInterval: null }).kind, 'alert');
   assert.equal(row({ ...value, incidents: ['short_break', 'odd'] }).kind, 'alert');
+});
+
+test('Ponto e Folha usam a data civil para as competências da virada do ano', () => {
+  for (const [instant, expectedDay, expectedPrevious, decemberEnded] of [
+    ['2026-12-31T18:00:00Z', '2026-12-31', '2026-11', false],
+    ['2027-01-01T02:59:00Z', '2026-12-31', '2026-11', false],
+    ['2027-01-01T03:00:00Z', '2027-01-01', '2026-12', true],
+    ['2027-01-02T08:00:00Z', '2027-01-02', '2026-12', true],
+  ] as const) {
+    const now = new Date(instant);
+    assert.equal(closureBusinessDate(now), expectedDay);
+    assert.equal(previousClosureCompetence(now), expectedPrevious);
+    assert.equal(closureMonthEnded('2026-11', now), true);
+    assert.equal(closureMonthEnded('2026-12', now), decemberEnded);
+  }
 });

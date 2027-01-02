@@ -19,8 +19,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const now = new Date();
   const calendarToday = financialDateKey(now) ?? "";
   const publishedThrough = latestPublishedDate(now);
-  return <SalesReviewPage key={[initialDate, initialMonth, initialMappingId, initialStoneCode].join(":")}
-    initialDate={initialDate} initialMonth={initialMonth}
+  const requestedYear = one(query.year);
+  const year = /^20\d{2}$/.test(requestedYear) && requestedYear <= calendarToday.slice(0, 4) ? requestedYear : '';
+  return <SalesReviewPage key={[initialDate, initialMonth, initialMappingId, initialStoneCode, year].join(":")}
+    initialDate={initialDate} initialMonth={initialMonth} initialYear={year}
     initialMappingId={initialMappingId} initialStoneCode={initialStoneCode}
     calendarToday={calendarToday} publishedThrough={publishedThrough} />;
 }

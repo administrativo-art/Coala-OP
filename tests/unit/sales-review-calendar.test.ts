@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSalesReviewMonth, buildSalesReviewYear, type DailySalesCalendarRecord } from "../../src/features/financial/sales-reconciliation/review-calendar";
+import { buildSalesReviewMonth, buildSalesReviewYear, salesReviewCalendarWindow, salesReviewCalendarYear, type DailySalesCalendarRecord } from "../../src/features/financial/sales-reconciliation/review-calendar";
 import { buildSalesReviewAutomationPlan, initialSalesReviewAutomationState } from "../../src/features/financial/sales-reconciliation/review-automation";
+
+import { latestPublishedDate } from "../../src/features/financial/receivables/period-review";
+import { financialDateKey } from "../../src/features/financial/lib/financial-dates";
 
 const summary = { pdvAmountCents: 1000, stoneAmountCents: 1000, autoCheckedCount: 1,
   attentionCount: 0, sourceIssueCount: 0, uncomparedPdvCount: 0 };
@@ -94,4 +97,27 @@ test("automation keeps a forward cursor so every newly published day is reviewed
   });
   assert.ok(published.dates.includes("2026-10-01"));
   assert.equal(published.nextState.backfillNextDate, "2026-10-02");
+});
+
+test("virada anual mantém novembro e dezembro publicados e aceita consulta histórica no ano novo", () => {
+  for (const [instant, expectedDefault, expectedHistoricalEnd] of [
+    ["2026-12-31T18:00:00Z", 2026, "2026-12-30"],
+    ["2027-01-01T18:00:00Z", 2026, "2026-12-31"],
+    ["2027-01-02T08:00:00Z", 2027, "2026-12-31"],
+  ] as const) {
+    const now = new Date(instant);
+    const published = latestPublishedDate(now);
+    const today = financialDateKey(now)!;
+    assert.equal(salesReviewCalendarYear(published), expectedDefault);
+    for (const period of ["2026-11", "2026-12"]) {
+      const year = salesReviewCalendarYear(published, period);
+      const window = salesReviewCalendarWindow(year, published, today);
+      assert.equal(window.from, "2026-01-01");
+      assert.equal(window.through, expectedHistoricalEnd);
+      assert.deepEqual(buildSalesReviewYear({
+        year, publishedThrough: window.through, calendarThrough: window.calendarThrough,
+        validFrom: "2026-11-01", validTo: null, records: [],
+      }).map(month => month.key), ["2026-11", "2026-12"]);
+    }
+  }
 });

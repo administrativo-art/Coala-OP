@@ -105,11 +105,19 @@ export function closureTrailProblemDays(rows: ClosureDayRow[]) {
   return rows.filter((item) => item.blocks || (item.kind === "alert" && !item.released)).length;
 }
 
+export function closureBusinessDate(now: Date) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Fortaleza", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(now);
+}
+
+export function previousClosureCompetence(now: Date) {
+  const [year, month] = closureBusinessDate(now).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
+}
+
 /** Mesmo critério do servidor para "mês terminado": a data de São Luís, sem prazo de espera. */
 export function closureMonthEnded(competence: string, now: Date) {
-  const reference = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Fortaleza", year: "numeric", month: "2-digit", day: "2-digit" })
-    .format(now);
-  return competence < reference.slice(0, 7);
+  return competence < closureBusinessDate(now).slice(0, 7);
 }
 
 export function closureRecordIndicators(rows: ClosureDayRow[], person: Pick<ClosurePerson, "adjustments" | "absences" | "shiftSwaps">) {

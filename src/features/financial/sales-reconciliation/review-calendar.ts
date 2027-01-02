@@ -117,6 +117,19 @@ export function buildSalesReviewMonth(input: {
   };
 }
 
+export function salesReviewCalendarYear(publishedThrough: string, requestedPeriod = "") {
+  return Number((requestedPeriod || publishedThrough).slice(0, 4));
+}
+
+export function salesReviewCalendarWindow(year: number, publishedThrough: string, calendarToday: string) {
+  const endOfYear = `${year}-12-31`;
+  return {
+    from: `${year}-01-01`,
+    through: publishedThrough < endOfYear ? publishedThrough : endOfYear,
+    calendarThrough: calendarToday < endOfYear ? calendarToday : endOfYear,
+  };
+}
+
 export function buildSalesReviewYear(input: Omit<Parameters<typeof buildSalesReviewMonth>[0], "month"> & { calendarThrough?: string }) {
   const { calendarThrough, ...monthInput } = input;
   const lastMonth = Number((calendarThrough ?? input.publishedThrough).slice(5, 7));
