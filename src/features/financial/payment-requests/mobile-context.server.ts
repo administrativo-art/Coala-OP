@@ -8,7 +8,7 @@ import { canViewMobileExpense, mobileBoletoCnpj, mobileExpenseContext, mobileLin
 import type { BankPaymentRequest } from "./types";
 
 const FIELDS = ["workspaceId", "unitId", "isApportioned", "apportionments", "personAllocations", "resultCenterName", "resultCenter",
-  "accountPlanName", "competenceMonth", "provisionCompetence", "supplier"];
+  "accountPlanName", "competenceMonth", "provisionCompetence", "supplier", "billingIdentity.supplierTaxId"];
 
 /** One batched read of the linked expenses, limited to the fields the phone shows. */
 export async function loadMobileExpenseContexts(expenseIds: (string | undefined)[], actor: ServerUserContext) {
@@ -46,5 +46,5 @@ export async function loadMobilePayeeNames(requests: BankPaymentRequest[], works
   const wanted = new Set(requests.map(mobileBoletoCnpj).filter((cnpj): cnpj is string => Boolean(cnpj)));
   if (!wanted.size) return new Map<string, string>();
   const entities = await dbAdmin.collection("entities").select("name", "razao_social", "fantasyName", "document", "cnpj", "workspaceId").get();
-  return mobileRegistryNames(entities.docs.map((entity) => entity.data()), wanted, workspaceId);
+  return mobileRegistryNames(entities.docs.map((entity) => entity.data()), wanted, workspaceId, WORKSPACE_ID);
 }
