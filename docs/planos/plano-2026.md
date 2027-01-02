@@ -88,6 +88,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Publicação de escalas](plano-publicacao-escalas.md): excluir escala com revisão ativa segue bloqueado.
 - [Turno de cobertura](plano-turno-de-cobertura.md): dúvidas jurídicas; confirmar regravação de dezembro.
 - [Revisão antecipada](plano-revisao-antecipada-ponto.md): pergunta jurídica; confirmar a rotina diária.
+- **Coberturas do DP (P19).** Consultas atrasadas deixam de trocar a atividade exibida. A gravação exige retorno da cobertura e da versão esperadas. A mudança protege a configuração de responsáveis de Escalas, Ponto, Férias e Folha, sem alterar a resolução de permissões ou a migração pendente.
 - [Responsáveis e coberturas](plano-responsaveis-dp-coberturas.md): confirmar migração no banco.
 - [Fonte única das unidades](plano-fonte-unica-unidades-operacionais.md): reconciliar dados reais.
 - [Vigência e PDV](plano-vigencia-quiosques-pdv.md): relatório de divergências, primeiro acesso, metas por período.
