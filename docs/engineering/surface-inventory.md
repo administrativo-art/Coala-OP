@@ -731,8 +731,8 @@ Inclui **78 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `automaticAbsenceJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `cashAuditDaily` | `onSchedule` | [functions/src/cash-audit-job.ts](../../functions/src/cash-audit-job.ts) | [cash-audit](flows/cash-audit.md) |
 | `cashClosureDailySync` | `onSchedule` | [functions/src/cash-closure-jobs.ts](../../functions/src/cash-closure-jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |
-| `cashClosureFinalCheck` | `onSchedule` | [functions/src/cash-closure-jobs.ts](../../functions/src/cash-closure-jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |
-| `cashClosureFinalWatch` | `onSchedule` | [functions/src/cash-closure-jobs.ts](../../functions/src/cash-closure-jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `cashClosureFinalCheck` | `onSchedule` | [functions/src/cash-closure-monitor.ts](../../functions/src/cash-closure-monitor.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `cashClosureFinalWatch` | `onSchedule` | [functions/src/cash-closure-monitor.ts](../../functions/src/cash-closure-monitor.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `cashClosureSummaryReinforcement` | `onSchedule` | [functions/src/cash-closure-summaries.ts](../../functions/src/cash-closure-summaries.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `cashClosureSummaryWritten` | `onDocumentWritten` | [functions/src/cash-closure-summaries.ts](../../functions/src/cash-closure-summaries.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `cashClosureSyncRecovery` | `onSchedule` | [functions/src/cash-closure-jobs.ts](../../functions/src/cash-closure-jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |
